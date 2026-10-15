@@ -63,18 +63,21 @@ constexpr ReconfigureBody::ParseTableT_ ReconfigureBody::_Internal::GeneratePars
     {
       PROTOBUF_FIELD_OFFSET(ReconfigureBody, _impl_._has_bits_),
       0, // no _extensions_
-      14, 120,  // max_field_number, fast_idx_mask
+      16, 120,  // max_field_number, fast_idx_mask
       offsetof(ParseTableT_, field_lookup_table),
-      4294951136,  // skipmap
+      4294918368,  // skipmap
       offsetof(ParseTableT_, field_entries),
-      11,  // num_field_entries
+      12,  // num_field_entries
       0,  // num_aux_entries
       offsetof(ParseTableT_, field_names),  // no aux_entries
       class_data,
       nullptr,  // post_loop_handler
       ::_pbi::TcParser::MpUnknownFields,  // fallback
     }, {{
-      {::_pbi::TcParser::MiniParse, {}},
+      // optional bool sourceCodeEnabled = 16;
+      {::_pbi::TcParser::FastV8S2,
+       {384, 11, 0,
+        PROTOBUF_FIELD_OFFSET(ReconfigureBody, _impl_.sourcecodeenabled_)}},
       // optional uint64 blockedLoopThreshold = 1;
       {::_pbi::TcParser::SingularVarintNoZag1<::uint64_t, offsetof(ReconfigureBody, _impl_.blockedloopthreshold_), 1>(),
        {8, 1, 0,
@@ -148,6 +151,8 @@ constexpr ReconfigureBody::ParseTableT_ ReconfigureBody::_Internal::GeneratePars
       {PROTOBUF_FIELD_OFFSET(ReconfigureBody, _impl_.assetsenabled_), _Internal::kHasBitsOffset + 10, 0, (0 | ::_fl::kFcOptional | ::_fl::kBool)},
       // optional double traceSampleRate = 14;
       {PROTOBUF_FIELD_OFFSET(ReconfigureBody, _impl_.tracesamplerate_), _Internal::kHasBitsOffset + 8, 0, (0 | ::_fl::kFcOptional | ::_fl::kDouble)},
+      // optional bool sourceCodeEnabled = 16;
+      {PROTOBUF_FIELD_OFFSET(ReconfigureBody, _impl_.sourcecodeenabled_), _Internal::kHasBitsOffset + 11, 0, (0 | ::_fl::kFcOptional | ::_fl::kBool)},
     }},
     // no aux_entries
     {{
@@ -176,7 +181,8 @@ inline constexpr ReconfigureBody::Impl_::Impl_(
         tracingmodulesblacklist_{0u},
         tracesamplerate_{0.},
         contcpuprofile_{false},
-        assetsenabled_{false} {}
+        assetsenabled_{false},
+        sourcecodeenabled_{false} {}
 
 template <typename>
 constexpr ReconfigureBody::ReconfigureBody(::_pbi::ConstantInitialized,
@@ -356,7 +362,7 @@ const ::uint32_t
         protodesc_cold) = {
         0x081, // bitmap
         PROTOBUF_FIELD_OFFSET(::grpcagent::ReconfigureBody, _impl_._has_bits_),
-        14, // hasbit index offset
+        15, // hasbit index offset
         PROTOBUF_FIELD_OFFSET(::grpcagent::ReconfigureBody, _impl_.blockedloopthreshold_),
         PROTOBUF_FIELD_OFFSET(::grpcagent::ReconfigureBody, _impl_.interval_),
         PROTOBUF_FIELD_OFFSET(::grpcagent::ReconfigureBody, _impl_.pausemetrics_),
@@ -368,6 +374,7 @@ const ::uint32_t
         PROTOBUF_FIELD_OFFSET(::grpcagent::ReconfigureBody, _impl_.contcpuprofile_),
         PROTOBUF_FIELD_OFFSET(::grpcagent::ReconfigureBody, _impl_.assetsenabled_),
         PROTOBUF_FIELD_OFFSET(::grpcagent::ReconfigureBody, _impl_.tracesamplerate_),
+        PROTOBUF_FIELD_OFFSET(::grpcagent::ReconfigureBody, _impl_.sourcecodeenabled_),
         1,
         2,
         3,
@@ -379,6 +386,7 @@ const ::uint32_t
         9,
         10,
         8,
+        11,
         0x081, // bitmap
         PROTOBUF_FIELD_OFFSET(::grpcagent::ReconfigureEvent, _impl_._has_bits_),
         5, // hasbit index offset
@@ -391,7 +399,7 @@ const ::uint32_t
 static const ::_pbi::MigrationSchema
     schemas[] ABSL_ATTRIBUTE_SECTION_VARIABLE(protodesc_cold) = {
         {0, sizeof(::grpcagent::ReconfigureBody)},
-        {25, sizeof(::grpcagent::ReconfigureEvent)},
+        {27, sizeof(::grpcagent::ReconfigureEvent)},
 };
 static const ::_pbi::MessageGlobalsBase* PROTOBUF_NONNULL const
     file_message_globals[] = {
@@ -401,7 +409,7 @@ static const ::_pbi::MessageGlobalsBase* PROTOBUF_NONNULL const
 const char descriptor_table_protodef_reconfigure_2eproto[] ABSL_ATTRIBUTE_SECTION_VARIABLE(
     protodesc_cold) = {
     "\n\021reconfigure.proto\022\tgrpcagent\032\014common.p"
-    "roto\"\305\004\n\017ReconfigureBody\022!\n\024blockedLoopT"
+    "roto\"\373\004\n\017ReconfigureBody\022!\n\024blockedLoopT"
     "hreshold\030\001 \001(\004H\000\210\001\001\022\025\n\010interval\030\002 \001(\004H\001\210"
     "\001\001\022\031\n\014pauseMetrics\030\003 \001(\010H\002\210\001\001\022\034\n\017promise"
     "Tracking\030\004 \001(\010H\003\210\001\001\022\034\n\017redactSnapshots\030\005"
@@ -409,16 +417,17 @@ const char descriptor_table_protodef_reconfigure_2eproto[] ABSL_ATTRIBUTE_SECTIO
     "d\030\n \001(\010H\005\210\001\001\022$\n\027tracingModulesBlacklist\030"
     "\013 \001(\rH\006\210\001\001\022\033\n\016contCpuProfile\030\014 \001(\010H\007\210\001\001\022"
     "\032\n\rassetsEnabled\030\r \001(\010H\010\210\001\001\022\034\n\017traceSamp"
-    "leRate\030\016 \001(\001H\t\210\001\001B\027\n\025_blockedLoopThresho"
-    "ldB\013\n\t_intervalB\017\n\r_pauseMetricsB\022\n\020_pro"
-    "miseTrackingB\022\n\020_redactSnapshotsB\021\n\017_tra"
-    "cingEnabledB\032\n\030_tracingModulesBlacklistB"
-    "\021\n\017_contCpuProfileB\020\n\016_assetsEnabledB\022\n\020"
-    "_traceSampleRateJ\004\010\006\020\007J\004\010\007\020\010J\004\010\010\020\tR\006stat"
-    "sdR\014statsdBucketR\nstatsdTags\"g\n\020Reconfig"
-    "ureEvent\022)\n\006common\030\001 \001(\0132\031.grpcagent.Com"
-    "monResponse\022(\n\004body\030\002 \001(\0132\032.grpcagent.Re"
-    "configureBodyb\006proto3"
+    "leRate\030\016 \001(\001H\t\210\001\001\022\036\n\021sourceCodeEnabled\030\020"
+    " \001(\010H\n\210\001\001B\027\n\025_blockedLoopThresholdB\013\n\t_i"
+    "ntervalB\017\n\r_pauseMetricsB\022\n\020_promiseTrac"
+    "kingB\022\n\020_redactSnapshotsB\021\n\017_tracingEnab"
+    "ledB\032\n\030_tracingModulesBlacklistB\021\n\017_cont"
+    "CpuProfileB\020\n\016_assetsEnabledB\022\n\020_traceSa"
+    "mpleRateB\024\n\022_sourceCodeEnabledJ\004\010\006\020\007J\004\010\007"
+    "\020\010J\004\010\010\020\tR\006statsdR\014statsdBucketR\nstatsdTa"
+    "gs\"g\n\020ReconfigureEvent\022)\n\006common\030\001 \001(\0132\031"
+    ".grpcagent.CommonResponse\022(\n\004body\030\002 \001(\0132"
+    "\032.grpcagent.ReconfigureBodyb\006proto3"
 };
 static const ::_pbi::DescriptorTable* PROTOBUF_NONNULL const
     descriptor_table_reconfigure_2eproto_deps[1] = {
@@ -428,7 +437,7 @@ static ::absl::once_flag descriptor_table_reconfigure_2eproto_once;
 PROTOBUF_CONSTINIT const ::_pbi::DescriptorTable descriptor_table_reconfigure_2eproto = {
     false,
     false,
-    741,
+    795,
     descriptor_table_protodef_reconfigure_2eproto,
     "reconfigure.proto",
     &descriptor_table_reconfigure_2eproto_once,
@@ -483,9 +492,9 @@ ReconfigureBody::ReconfigureBody(
                offsetof(Impl_, blockedloopthreshold_),
            reinterpret_cast<const char*>(&from._impl_) +
                offsetof(Impl_, blockedloopthreshold_),
-           offsetof(Impl_, assetsenabled_) -
+           offsetof(Impl_, sourcecodeenabled_) -
                offsetof(Impl_, blockedloopthreshold_) +
-               sizeof(Impl_::assetsenabled_));
+               sizeof(Impl_::sourcecodeenabled_));
 
   // @@protoc_insertion_point(copy_constructor:grpcagent.ReconfigureBody)
 }
@@ -503,9 +512,9 @@ inline void ReconfigureBody::SharedCtor(::_pb::Arena* PROTOBUF_NULLABLE arena) {
   ::memset(reinterpret_cast<char*>(&_impl_) +
                offsetof(Impl_, blockedloopthreshold_),
            0,
-           offsetof(Impl_, assetsenabled_) -
+           offsetof(Impl_, sourcecodeenabled_) -
                offsetof(Impl_, blockedloopthreshold_) +
-               sizeof(Impl_::assetsenabled_));
+               sizeof(Impl_::sourcecodeenabled_));
 }
 ReconfigureBody::~ReconfigureBody() {
   // @@protoc_insertion_point(destructor:grpcagent.ReconfigureBody)
@@ -541,12 +550,12 @@ void ReconfigureBody::Clear(MessageLite& base) {
   if (CheckHasBit(cached_has_bits, 0x00000001U)) {
     this_._impl_.tags_.Clear();
   }
-  if (BatchCheckHasBit(cached_has_bits, 0x000007feU)) {
+  if (BatchCheckHasBit(cached_has_bits, 0x00000ffeU)) {
     ::memset(&this_._impl_.blockedloopthreshold_, 0,
              static_cast<::size_t>(
-                 reinterpret_cast<char*>(&this_._impl_.assetsenabled_) -
+                 reinterpret_cast<char*>(&this_._impl_.sourcecodeenabled_) -
                  reinterpret_cast<char*>(&this_._impl_.blockedloopthreshold_)) +
-                 sizeof(_impl_.assetsenabled_));
+                 sizeof(_impl_.sourcecodeenabled_));
   }
   this_._impl_._has_bits_.Clear();
   this_._internal_metadata_.Clear<::google::protobuf::UnknownFieldSet>();
@@ -648,6 +657,13 @@ PROTOBUF_NO_CUSTOM_VTABLE_INLINE
           14, this_._internal_tracesamplerate(), target);
     }
 
+    // optional bool sourceCodeEnabled = 16;
+    if (CheckHasBit(cached_has_bits, 0x00000800U)) {
+      target = stream->EnsureSpace(target);
+      target = ::_pbi::WireFormatLite::WriteBoolToArray(
+          16, this_._internal_sourcecodeenabled(), target);
+    }
+
   }
   if (ABSL_PREDICT_FALSE(this_._internal_metadata_.have_unknown_fields())) {
     target =
@@ -676,6 +692,7 @@ PROTOBUF_NO_CUSTOM_VTABLE_INLINE
   ::_pbi::Prefetch5LinesFrom7Lines(&this_);
   cached_has_bits = this_._impl_._has_bits_[0];
   total_size += static_cast<bool>(0x00000100U & cached_has_bits) * 9;
+  total_size += static_cast<bool>(0x00000800U & cached_has_bits) * 3;
   total_size += ::absl::popcount(0x00000678U & cached_has_bits) * 2;
   if (BatchCheckHasBit(cached_has_bits, 0x00000087U)) {
     // repeated string tags = 9;
@@ -761,6 +778,9 @@ void ReconfigureBody::MergeImpl(::google::protobuf::MessageLite& to_msg,
     if (CheckHasBit(cached_has_bits, 0x00000400U)) {
       this_._impl_.assetsenabled_ = from._impl_.assetsenabled_;
     }
+    if (CheckHasBit(cached_has_bits, 0x00000800U)) {
+      this_._impl_.sourcecodeenabled_ = from._impl_.sourcecodeenabled_;
+    }
   }
   this_._impl_._has_bits_[0] |= cached_has_bits;
   this_._internal_metadata_.MergeFrom<::google::protobuf::UnknownFieldSet>(
@@ -781,8 +801,8 @@ void ReconfigureBody::InternalSwap(ReconfigureBody* PROTOBUF_RESTRICT PROTOBUF_N
   swap(_impl_._has_bits_[0], other->_impl_._has_bits_[0]);
   _impl_.tags_.InternalSwap(&other->_impl_.tags_);
   ::google::protobuf::internal::memswap<
-      PROTOBUF_FIELD_OFFSET(ReconfigureBody, _impl_.assetsenabled_)
-      + sizeof(ReconfigureBody::_impl_.assetsenabled_)
+      PROTOBUF_FIELD_OFFSET(ReconfigureBody, _impl_.sourcecodeenabled_)
+      + sizeof(ReconfigureBody::_impl_.sourcecodeenabled_)
       - PROTOBUF_FIELD_OFFSET(ReconfigureBody, _impl_.blockedloopthreshold_)>(
           reinterpret_cast<char*>(&_impl_.blockedloopthreshold_),
           reinterpret_cast<char*>(&other->_impl_.blockedloopthreshold_));
