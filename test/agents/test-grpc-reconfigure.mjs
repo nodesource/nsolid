@@ -38,9 +38,6 @@ function checkReconfigureData(reconfigure, metadata, requestId, agentId, nsolidC
     'pauseMetrics',
     'promiseTracking',
     'redactSnapshots',
-    'statsd',
-    'statsdBucket',
-    'statsdTags',
     'tags',
     'tracingEnabled',
     'tracingModulesBlacklist',
@@ -139,16 +136,6 @@ tests.push({
 
         const client = new TestClient([], opts);
         const agentId = await client.id();
-
-        const originalConfig = await client.config();
-        for (const key of ['statsd', 'statsdBucket', 'statsdTags']) {
-          for (const value of ['ignored', true]) {
-            const { data, requestId } = await grpcServer.reconfigure(agentId, { [key]: value });
-            const nsolidConfig = await client.config();
-            assert.deepStrictEqual(nsolidConfig, originalConfig);
-            checkReconfigureData(data.msg, data.metadata, requestId, agentId, nsolidConfig);
-          }
-        }
 
         // Send each config update one by one
         async function sendConfigs(index) {

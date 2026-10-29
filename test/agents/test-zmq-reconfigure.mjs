@@ -25,7 +25,7 @@ const {
 //     interval: 3000,
 //     pauseMetrics: false,
 //     promiseTracking: false,
-//     statsdBucket: 'nsolid.${env}.${app}.${hostname}.${shortId}',
+//     pubkey: 'oX1><^wd#q69Kh2NqT<EXtO*baE8^^f=VS<P[5ek',
 //     tags: [],
 //     tracingEnabled: false,
 //     tracingModulesBlacklist: 0

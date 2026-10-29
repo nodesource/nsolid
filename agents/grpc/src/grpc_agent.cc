@@ -403,18 +403,6 @@ void PopulateReconfigureEvent(grpcagent::ReconfigureEvent* reconfigure_event,
   if (it != config.end()) {
     body->set_redactsnapshots(*it);
   }
-  it = config.find("statsd");
-  if (it != config.end()) {
-    body->set_statsd(it->get<std::string>());
-  }
-  it = config.find("statsdBucket");
-  if (it != config.end()) {
-    body->set_statsdbucket(it->get<std::string>());
-  }
-  it = config.find("statsdTags");
-  if (it != config.end()) {
-    body->set_statsdtags(it->get<std::string>());
-  }
   it = config.find("tags");
   if (it != config.end()) {
     for (const auto& tag : *it) {
