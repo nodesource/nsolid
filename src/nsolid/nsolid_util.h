@@ -156,37 +156,6 @@ inline std::vector<std::string> split(const std::string& str,
   return res;
 }
 
-
-class ring_buffer {
- public:
-  NSOLID_DELETE_DEFAULT_CONSTRUCTORS(ring_buffer)
-  explicit ring_buffer(size_t s) : size_(s),
-                                   buffer_(s) {
-  }
-
-  void push_back(double n) {
-    buffer_[idx_] = n;
-    idx_ = (idx_ + 1) % size_;
-    if (len_ < size_) len_++;
-  }
-
-  double percentile(double p) const {
-    if (len_ == 0 || !(p >= 0 && p <= 1)) return 0;
-    // Exclude unused slots and preserve insertion order during selection.
-    std::vector<double> values(buffer_.begin(), buffer_.begin() + len_);
-    const auto n = std::min(static_cast<size_t>(len_ * p), len_ - 1);
-    const auto n_it = values.begin() + n;
-    std::nth_element(values.begin(), n_it, values.end());
-    return *n_it;
-  }
-
- private:
-  size_t idx_ = 0;
-  size_t len_ = 0;
-  const size_t size_;
-  std::vector<double> buffer_;
-};
-
 template <typename T>
 class RingBuffer {
  public:
