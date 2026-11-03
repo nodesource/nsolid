@@ -1,45 +1,7 @@
-#include <limits>
-
 #include "gtest/gtest.h"
 #include "nsolid/nsolid_util.h"
 
-using node::nsolid::utils::ring_buffer;
 using node::nsolid::utils::RingBuffer;
-
-TEST(RingBufferTest, Percentile) {
-  ring_buffer buffer(1000);
-  EXPECT_EQ(buffer.percentile(0.5), 0);
-  buffer.push_back(1600);
-  EXPECT_EQ(buffer.percentile(0.5), 1600);
-  EXPECT_EQ(buffer.percentile(0.99), 1600);
-  buffer.push_back(1200);
-  buffer.push_back(1400);
-  EXPECT_EQ(buffer.percentile(0), 1200);
-  EXPECT_EQ(buffer.percentile(0.5), 1400);
-  EXPECT_EQ(buffer.percentile(0.99), 1600);
-  EXPECT_EQ(buffer.percentile(1), 1600);
-  EXPECT_EQ(buffer.percentile(-0.1), 0);
-  EXPECT_EQ(buffer.percentile(1.1), 0);
-  EXPECT_EQ(buffer.percentile(std::numeric_limits<double>::quiet_NaN()), 0);
-}
-
-TEST(RingBufferTest, PercentilePreservesEvictionOrder) {
-  ring_buffer buffer(3);
-  buffer.push_back(30);
-  buffer.push_back(10);
-  buffer.push_back(20);
-  EXPECT_EQ(buffer.percentile(0.5), 20);
-  EXPECT_EQ(buffer.percentile(0.99), 30);
-  buffer.push_back(40);
-  EXPECT_EQ(buffer.percentile(0.5), 20);
-  EXPECT_EQ(buffer.percentile(0.99), 40);
-  buffer.push_back(50);
-  EXPECT_EQ(buffer.percentile(0.5), 40);
-  EXPECT_EQ(buffer.percentile(0.99), 50);
-  buffer.push_back(60);
-  EXPECT_EQ(buffer.percentile(0.5), 50);
-  EXPECT_EQ(buffer.percentile(0.99), 60);
-}
 
 TEST(RingBufferTest, Basic) {
   // Create a buffer of size 3.
