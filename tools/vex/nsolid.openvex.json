@@ -1,10 +1,10 @@
 {
   "version": 1,
   "@context": "https://openvex.dev/ns/v0.2.0",
-  "@id": "https://openvex.dev/docs/public/vex-47d280d9ee16f8cd046523987c6bcda9220f5ae0ecd4750935927af0a2043143",
+  "@id": "https://openvex.dev/docs/public/vex-31f039831b1ccd96624c5aa7cf0d92616f81787dc13afd564f83e3f4651b3890",
   "author": "N|Solid Security",
   "role": "Project",
-  "timestamp": "2026-12-07T17:26:15.138902Z",
+  "timestamp": "2026-12-07T17:29:33.008333Z",
   "statements": [
     {
       "vulnerability": {
@@ -38,7 +38,7 @@
       },
       "products": [
         {
-          "@id": "pkg:generic/nodesource/nsolid",
+          "@id": "pkg:generic/nodesource/nsolid@6.3.11",
           "subcomponents": [
             {
               "@id": "pkg:npm/minimatch@10.2.5"
@@ -157,7 +157,7 @@
       },
       "products": [
         {
-          "@id": "pkg:generic/nodesource/nsolid",
+          "@id": "pkg:generic/nodesource/nsolid@6.3.11",
           "subcomponents": [
             {
               "@id": "pkg:generic/brotli@1.2.0"
