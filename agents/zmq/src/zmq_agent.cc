@@ -15,6 +15,8 @@
 namespace node {
 namespace nsolid {
 
+static std::atomic<bool> defer_profile_registration_for_testing = false;
+
 using std::chrono::system_clock;
 using std::chrono::time_point;
 using nlohmann::json;
@@ -977,7 +979,19 @@ void ZmqAgent::update_state_msg_cb(nsuv::ns_async*, ZmqAgent* agent) {
   agent->update_state();
 }
 
-void ZmqAgent::start_profiling_msg_cb(nsuv::ns_async*, ZmqAgent* agent) {
+void ZmqAgent::DeferProfileRegistrationForTesting() {
+  DeferProfileRegistrationForTesting(true);
+}
+
+void ZmqAgent::DeferProfileRegistrationForTesting(bool defer) {
+  defer_profile_registration_for_testing = defer;
+}
+
+void ZmqAgent::start_profiling_msg_cb(nsuv::ns_async* handle, ZmqAgent* agent) {
+  if (handle != nullptr && defer_profile_registration_for_testing) {
+    return;
+  }
+
   StartProfStor stor;
   while (agent->start_profiling_msg_q_.dequeue(stor)) {
     agent->do_start_prof_end(stor.err, stor.req_id, stor.type, stor.thread_id);
@@ -2098,6 +2112,10 @@ void ZmqAgent::got_profile(const ProfileCollector::ProfileQStor& stor) {
     default:
       ASSERT(false);
   }
+  if (defer_profile_registration_for_testing && stor.profile.empty()) {
+    // Deliver the queued notifications after the terminal result.
+    start_profiling_msg_cb(nullptr, this);
+  }
 }
 
 void ZmqAgent::do_got_prof(ProfileType type,
@@ -2109,6 +2127,7 @@ void ZmqAgent::do_got_prof(ProfileType type,
   bool profileStreamComplete = profile.length() == 0;
   ProfileStor prof_stor;
   {
+    ScopedExitSignalBlock block_signals;
     nsuv::ns_mutex::scoped_lock lock(profile_state_lock_);
     ProfileState& profile_state = profile_state_[type];
     // get and remove associated data from pending_profiles_map
@@ -2294,11 +2313,17 @@ int ZmqAgent::do_start_prof_init(const nlohmann::json& message,
 
   // Native starts must not hold the lifecycle lock needed by shutdown.
   int err = (this->*start_profiling)(args, options, collector);
-  if (err != 0) {
-    nsuv::ns_mutex::scoped_lock lock(profile_state_lock_);
-    profile_state_[type].pending_profiles_map.erase(thread_id);
+  nsuv::ns_mutex::scoped_lock lock(profile_state_lock_);
+  auto& profiles = profile_state_[type].pending_profiles_map;
+  auto pending = profiles.find(thread_id);
+  const bool reserved =
+      pending != profiles.end() && pending->second.req_id == req_id;
+  if (err != 0 || exiting_) {
+    if (reserved) profiles.erase(pending);
+    return err != 0 ? err : UV_ENOTCONN;
   }
-  return err;
+  if (reserved) pending->second.options = options;
+  return 0;
 }
 
 int ZmqAgent::do_start_prof_end(int err,
@@ -2318,6 +2343,7 @@ int ZmqAgent::do_start_prof_end(int err,
   // A result may already have sent the start response and removed this entry.
   bool send_response;
   {
+    ScopedExitSignalBlock block_signals;
     nsuv::ns_mutex::scoped_lock lock(profile_state_lock_);
     ProfileState& state = profile_state_[type];
     auto it = state.pending_profiles_map.find(thread_id);
