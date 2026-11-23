@@ -29,6 +29,7 @@ class ZmqAgentTest : public NodeZeroIsolateTestFixture {
     agent->profile_collector_ = std::make_shared<ProfileCollector>(
         agent->loop(), +[](ProfileCollector::ProfileQStor&&) {});
     auto cleanup = OnScopeLeave([&] {
+      ZmqAgent::DeferProfileRegistrationForTesting(false);
       agent->profile_collector_.reset();
       agent->start_profiling_msg_.close();
       agent->data_handle_.reset();
@@ -112,11 +113,20 @@ class ZmqAgentTest : public NodeZeroIsolateTestFixture {
       };
 
       // Results can precede the JS start notification, even the final chunk.
+      ZmqAgent::start_profiling_msg_cb(nullptr, agent);
       while (!agent->data_ring_buffer_.empty()) agent->data_ring_buffer_.pop();
       state.pending_profiles_map.emplace(
           thread_id,
           ZmqAgent::ProfileStor{"early", uv_hrtime() / 1000000, options[i]});
-      agent->do_got_prof(type, thread_id, 0, "");
+      agent->start_profiling_msg_q_.enqueue({0, "early", type, thread_id});
+      ZmqAgent::DeferProfileRegistrationForTesting();
+      ZmqAgent::start_profiling_msg_cb(&agent->start_profiling_msg_, agent);
+      EXPECT_FALSE(
+          state.pending_profiles_map.at(thread_id).start_response_sent);
+      agent->got_profile({0, "", type, options[i]});
+      ZmqAgent::DeferProfileRegistrationForTesting(false);
+      ZmqAgent::StartProfStor pending;
+      EXPECT_FALSE(agent->start_profiling_msg_q_.dequeue(pending));
       EXPECT_TRUE(state.pending_profiles_map.empty());
       EXPECT_EQ(0u, state.nr_profiles.load());
       check_responses("early");
