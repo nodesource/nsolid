@@ -29,7 +29,7 @@ server.listen(0, '127.0.0.1', common.mustCall(() => {
       }, common.mustCall((res) => {
         res.resume();
         res.on('end', common.mustCall(() => {
-          for (const emitter of [req]) {
+          for (const emitter of [req, res]) {
             assert.ok(Object.hasOwn(emitter, 'emit'));
             assert.strictEqual(emitter[kOtelEmitState].getContext(), otelContext);
             // console.dir() disables custom inspection by default.
