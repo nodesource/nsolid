@@ -2796,13 +2796,17 @@ void BindingData::PushSpanDataDoubleImpl(BindingData* data,
                                          double val,
                                          double monotonic) {
   Span::PropType prop_type = static_cast<Span::PropType>(type);
+  EnvInst* envinst = data->env()->envinst_.get();
   std::unique_ptr<tracing::SpanPropBase> prop;
   if (prop_type == Span::kSpanStart) {
-    prop = Span::createSpanProp(prop_type, Span::StartTime{val, monotonic});
+    prop = Span::createSpanProp(
+        prop_type,
+        Span::StartTime{.timestamp = val,
+                        .monotonic = monotonic,
+                        .thread_name = envinst->GetThreadName()});
   } else {
     prop = Span::createSpanProp<double>(prop_type, val);
   }
-  EnvInst* envinst = data->env()->envinst_.get();
   EnvList::Inst()->GetTracer()->pushSpanData(
       SpanItem{ span_id, envinst->thread_id(), std::move(prop) });
 }
@@ -2839,12 +2843,15 @@ void BindingData::PushSpanStartImpl(BindingData* data,
                                     double start,
                                     double monotonic) {
   const uint64_t span_id = (uint64_t{ids[0]} << 32) | ids[1];
-  Span::StartTime start_time{start, monotonic};
-  start_time.has_ids = true;
-  start_time.trace_id = {ids[2], ids[3], ids[4], ids[5]};
-  start_time.parent_id = (uint64_t{ids[6]} << 32) | ids[7];
-  auto prop = Span::createSpanProp(Span::kSpanStart, start_time);
   EnvInst* envinst = data->env()->envinst_.get();
+  auto prop = Span::createSpanProp(
+      Span::kSpanStart,
+      Span::StartTime{.timestamp = start,
+                      .monotonic = monotonic,
+                      .has_ids = true,
+                      .trace_id = {ids[2], ids[3], ids[4], ids[5]},
+                      .parent_id = (uint64_t{ids[6]} << 32) | ids[7],
+                      .thread_name = envinst->GetThreadName()});
   EnvList::Inst()->GetTracer()->pushSpanData(
       SpanItem{span_id, envinst->thread_id(), std::move(prop)});
 }
