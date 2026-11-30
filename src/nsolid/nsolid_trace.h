@@ -208,7 +208,9 @@ class NODE_EXTERN TracerImpl {
 
   void addSpanItem(const SpanItem& item);
 
-  void endPendingSpans();
+  // Reports the spans still open on thread_id, or on every thread, as ended
+  // at exit.
+  void endPendingSpans(uint64_t thread_id, bool all_threads);
 
   void pushSpanData(SpanItem&& item);
 
@@ -217,6 +219,9 @@ class NODE_EXTERN TracerImpl {
   uint32_t traceFlags() { return ts_trace_flags_.load(); }
 
  private:
+  static void end_pending_spans_(TracerImpl* tracer,
+                                 uint64_t thread_id,
+                                 bool all_threads);
   static void expired_span_cb_(Span trace, TracerImpl* tracer);
   static void get_trace_item_cb_(std::queue<SpanItem>&& q);
 

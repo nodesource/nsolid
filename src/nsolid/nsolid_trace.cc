@@ -427,26 +427,54 @@ void TracerImpl::addSpanItem(const SpanItem& item) {
   pending_spans_.clean();
 }
 
-void TracerImpl::endPendingSpans() {
-  int r = nsolid::QueueCallback(
-      +[](TracerImpl* tracer) {
-        for (auto& item : tracer->pending_spans_) {
-          auto& span = item.second;
-          span.stor_.end_reason = Tracer::kSpanEndExit;
-          span.end();
-          span.finish_attrs();
-          tracer->trace_hook_list_.for_each([&](auto& stor) {
-            if (stor.flags & span.type()) {
-              stor.cb(stor.tracer, span.stor_, stor.data.get());
-            }
-          });
-        }
+void TracerImpl::endPendingSpans(uint64_t thread_id, bool all_threads) {
+  // Without hooks no span can be pending: a thread exiting costs nothing.
+  if (!all_threads && traceFlags() == 0) {
+    return;
+  }
 
-        tracer->pending_spans_.clear();
-      },
-      this);
+  int r =
+      nsolid::QueueCallback(end_pending_spans_, this, thread_id, all_threads);
   if (r != 0) {
     // Nothing to do here
+  }
+}
+
+void TracerImpl::end_pending_spans_(TracerImpl* tracer,
+                                    uint64_t thread_id,
+                                    bool all_threads) {
+  // Process the span records still queued first, so a span that has already
+  // ended isn't reported as ended at exit, and one that has just started is
+  // reported at all. The queue is only started once a hook was added.
+  if (tracer->traceFlags() != 0) {
+    EnvList::Inst()->span_item_q_.Flush();
+  }
+
+  std::vector<uint64_t> ended;
+  for (auto& item : tracer->pending_spans_) {
+    auto& span = item.second;
+    if (!all_threads && span.stor_.thread_id != thread_id) {
+      continue;
+    }
+
+    span.stor_.end_reason = Tracer::kSpanEndExit;
+    span.end();
+    span.finish_attrs();
+    tracer->trace_hook_list_.for_each([&](auto& stor) {
+      if (stor.flags & span.type()) {
+        stor.cb(stor.tracer, span.stor_, stor.data.get());
+      }
+    });
+    ended.push_back(item.first);
+  }
+
+  if (all_threads) {
+    tracer->pending_spans_.clear();
+    return;
+  }
+
+  for (uint64_t span_id : ended) {
+    tracer->pending_spans_.erase(span_id);
   }
 }
 

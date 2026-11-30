@@ -80,6 +80,8 @@ class DispatchQueue {
   // Can use this to clear the queue after running stop. To make sure there
   // isn't a memory leak.
   int Dispatch(/* cb to notify that data has been processed? */);
+  // From the EnvList thread, once started: processes the queued data now.
+  void Flush();
   size_t Size();
 
  private:
@@ -864,6 +866,19 @@ int DispatchQueue<DataType>::Enqueue(DataType&& data) {
 template <typename DataType>
 int DispatchQueue<DataType>::Dispatch() {
   return schedule_run();
+}
+
+// A queued or armed run could still come after the callbacks queued now, so
+// process the data right here: this is the thread runs happen on, so none is
+// in progress. Runs that are queued or armed process what is left, if any,
+// in order.
+template <typename DataType>
+void DispatchQueue<DataType>::Flush() {
+  std::queue<DataType> q;
+  queue_data_.swap(q);
+  if (!q.empty()) {
+    dispatch_cb_(std::move(q));
+  }
 }
 
 template <typename DataType>

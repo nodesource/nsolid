@@ -1132,10 +1132,9 @@ void EnvList::RemoveEnv(Environment* env) {
   envinst_sp->env()->isolate()->RemoveGCEpilogueCallback(
       EnvInst::v8_gc_epilogue_cb_, envinst_sp.get());
 
-  // End any pending spans and notify the user.
-  if (env->is_main_thread()) {
-    tracer_.endPendingSpans();
-  }
+  // End the thread's pending spans, or all of them when the main thread goes
+  // away, and notify the user.
+  tracer_.endPendingSpans(env->thread_id(), env->is_main_thread());
 
   // Notify the user that the Environment is shutting down. Do this before all
   // the fields are erased so they can collect the last bit of data.
