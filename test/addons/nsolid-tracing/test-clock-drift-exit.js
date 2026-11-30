@@ -7,6 +7,10 @@ const assert = require('assert');
 if (process.argv[2] === 'child') {
   const { internalBinding } = require('internal/test/binding');
   const { now } = require('internal/perf/utils');
+  const {
+    encodeSpanRecord,
+    startRecord,
+  } = require('../../common/nsolid-span-record');
   const binding = internalBinding('nsolid_api');
   const addon = require(`./build/${common.buildType}/binding`);
   const { setupNSolid } = require('./utils');
@@ -14,22 +18,17 @@ if (process.argv[2] === 'child') {
   addon.skipExpectedTracesCheck();
   setupNSolid({ lookup: false }, common.mustCall(() => {
     const monotonic = now();
-    const timestamp = Date.now() - 3600000;
+    const start = Date.now() - 3600000;
     // Simulate a span anchored an hour behind the current wall clock.
     for (const id of [1, 2]) {
-      if (id === 1) {
-        binding.pushSpanDataDouble(0, id, c.kSpanStart,
-                                   timestamp, monotonic);
-      } else {
-        binding.pushSpanDataDouble(0, id, c.kSpanStart, timestamp);
-      }
-      binding.pushSpanDataUint64(0, id, c.kSpanType, c.kSpanCustom);
-      binding.pushSpanDataString(0, id, c.kSpanName, `clock-${id}`);
-      binding.pushSpanDataString(0, id, c.kSpanTraceId, '1'.repeat(32));
-      binding.pushSpanDataString(0, id, c.kSpanSpanId,
-                                 id.toString().padStart(16, '0'));
+      const { nums, count, strings } = encodeSpanRecord(startRecord(c, {
+        id: [0, id],
+        start,
+        monotonic: id === 1 ? monotonic : NaN,
+      }, [c.kSpanRecordName, `clock-${id}`]));
+      binding.pushSpanRecord(nums, count, strings);
     }
-    // Allow the property queue to drain before shutdown ends the spans.
+    // Allow the record queue to drain before shutdown ends the spans.
     setTimeout(common.mustCall(), 200);
   }));
 } else {
@@ -46,4 +45,8 @@ if (process.argv[2] === 'child') {
   assert.ok(monotonic.end >= monotonic.start);
   assert.ok(monotonic.end - monotonic.start < 60000);
   assert.ok(explicit.end - explicit.start >= 3600000);
+  const addon = require(`./build/${common.buildType}/binding`);
+  for (const span of spans) {
+    assert.strictEqual(span.end_reason, addon.kSpanEndExit);
+  }
 }

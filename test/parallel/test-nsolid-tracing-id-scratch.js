@@ -18,7 +18,7 @@ const source = readFileSync(resolve(__dirname,
 compileFunction(`${source}\nmodule.exports = { spanIdView, traceIdView, ` +
                 'idWords, encodeSpanId, encodeTraceId, parseTraceId };',
                 ['require', 'internalBinding', 'primordials', 'module'])(
-  require, () => ({}), primordials, traceModule);
+  require, () => ({ nsolid_consts: {} }), primordials, traceModule);
 const {
   spanIdView,
   traceIdView,

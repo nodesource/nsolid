@@ -4,6 +4,7 @@
 const common = require('../common');
 const assert = require('assert');
 const fixtures = require('../common/fixtures');
+const { decodeSpanRecord } = require('../common/nsolid-span-record');
 const { internalBinding, primordials } = require('internal/test/binding');
 const { getTimeOriginTimestamp } = require('internal/perf/utils');
 const { readFileSync } = require('fs');
@@ -57,28 +58,22 @@ binding.trace_sample_rate[0] = 1;
 const timestamps = [];
 const events = [];
 let lastMonotonicStart;
-testBinding.pushSpanDataDouble = common.mustCallAtLeast(
-  (high, low, type, time, monotonicStart) => {
-    assert.strictEqual(typeof time, 'number');
-    assert.strictEqual(typeof monotonicStart, 'number');
-    if (type === binding.nsolid_consts.kSpanStart) {
-      lastMonotonicStart = monotonicStart;
-    }
-    timestamps.push(time);
-  });
-testBinding.pushSpanStart = common.mustCallAtLeast(
-  (ids, time, monotonicStart) => {
-    assert.strictEqual(typeof time, 'number');
-    assert.strictEqual(typeof monotonicStart, 'number');
-    lastMonotonicStart = monotonicStart;
-    timestamps.push(time);
-  });
-testBinding.pushSpanDataString = (high, low, type, value) => {
-  if (type === binding.nsolid_consts.kSpanEvent) {
-    events.push(JSON.parse(value).time);
+const consts = binding.nsolid_consts;
+testBinding.pushSpanRecord = common.mustCallAtLeast((nums, count, strings) => {
+  const record = decodeSpanRecord(consts, nums, count, strings);
+  if (record.tag === consts.kSpanRecordStart) {
+    assert.strictEqual(typeof record.monotonic, 'number');
+    lastMonotonicStart = record.monotonic;
+    timestamps.push(record.start);
+  } else {
+    timestamps.push(record.end);
   }
-};
-testBinding.pushSpanDataUint64 = () => {};
+  for (const entry of record.entries) {
+    if (entry.tag === consts.kSpanRecordEvent) {
+      events.push(JSON.parse(entry.value).time);
+    }
+  }
+});
 
 const epoch = Math.floor(origin) + 1000;
 const relative = 123.5;

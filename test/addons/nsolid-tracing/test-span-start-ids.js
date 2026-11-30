@@ -1,7 +1,7 @@
 // Flags: --expose-internals --no-warnings --allow-natives-syntax
 'use strict';
 
-// pushSpanStart carries the span, trace and parent IDs as uint32 words. Check
+// Start records carry the span, trace and parent IDs as uint32 words. Check
 // that C++ hex-encodes them (zero-padded, high word first) into the SpanStor,
 // through both the fallback and the fast call.
 
@@ -10,6 +10,11 @@ const assert = require('assert');
 const { internalBinding } = require('internal/test/binding');
 const { setupNSolid } = require('./utils');
 const { checkTracesOnExit } = require('../../common/nsolid-traces');
+const {
+  encodeSpanRecord,
+  endRecord,
+  startRecord,
+} = require('../../common/nsolid-span-record');
 const addon = require(`./build/${common.buildType}/binding`);
 const binding = internalBinding('nsolid_api');
 const c = binding.nsolid_consts;
@@ -37,33 +42,33 @@ checkTracesOnExit(addon, [{
 }]);
 
 setupNSolid({ lookup: false }, common.mustCall(() => {
-  // Off-heap, like the scratch buffer in lib/internal/otel/trace.js.
-  const ids = new Uint32Array(new ArrayBuffer(32));
-  function pushStart([high, low], [parentHigh, parentLow]) {
-    ids.set([high, low, ...traceWords, parentHigh, parentLow]);
-    const monotonic = performance.now();
-    binding.pushSpanStart(ids, performance.timeOrigin + monotonic, monotonic);
+  function push({ nums, count, strings }) {
+    binding.pushSpanRecord(nums, count, strings);
   }
 
-  function span(name, id, parent) {
-    pushStart(id, parent);
-    binding.pushSpanDataUint64(id[0], id[1], c.kSpanType, addon.kSpanCustom);
-    binding.pushSpanDataString(id[0], id[1], c.kSpanName, name);
+  function start(name, id, parentId) {
+    const monotonic = performance.now();
+    push(encodeSpanRecord(startRecord(c, {
+      id,
+      traceId: traceWords,
+      parentId,
+      start: performance.timeOrigin + monotonic,
+      monotonic,
+    }, [c.kSpanRecordName, name])));
   }
 
   const getCount = common.isDebug ?
     internalBinding('debug').getV8FastApiCallCount : undefined;
-  eval('%PrepareFunctionForOptimization(pushStart)');
-  span('root', root, [0, 0]);
-  const before = getCount?.('nsolid.pushSpanStart');
-  eval('%OptimizeFunctionOnNextCall(pushStart)');
-  span('child', child, root);
+  eval('%PrepareFunctionForOptimization(push)');
+  start('root', root, [0, 0]);
+  const before = getCount?.('nsolid.pushSpanRecord');
+  eval('%OptimizeFunctionOnNextCall(push)');
+  start('child', child, root);
   if (getCount) {
-    assert.strictEqual(getCount('nsolid.pushSpanStart'), before + 1);
+    assert.strictEqual(getCount('nsolid.pushSpanRecord'), before + 1);
   }
 
-  for (const [high, low] of [child, root]) {
-    binding.pushSpanDataDouble(high, low, c.kSpanEnd,
-                               performance.timeOrigin + performance.now());
+  for (const id of [child, root]) {
+    push(encodeSpanRecord(endRecord(c, { id })));
   }
 }));

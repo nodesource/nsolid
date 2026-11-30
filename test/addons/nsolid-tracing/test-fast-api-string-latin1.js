@@ -1,91 +1,81 @@
 // Flags: --expose-internals --no-warnings --allow-natives-syntax
 'use strict';
 
+// Latin-1 record strings go through the fast call. Two-byte ones take the
+// fallback, which also replaces lone surrogates, like node::Utf8Value.
+
 const common = require('../../common');
 const assert = require('assert');
 const { internalBinding } = require('internal/test/binding');
 const { checkTracesOnExit } = require('../../common/nsolid-traces');
+const {
+  encodeSpanRecord,
+  endRecord,
+  startRecord,
+} = require('../../common/nsolid-span-record');
 const { setupNSolid } = require('./utils');
-const fixtures = require('../../common/fixtures');
-const addonBindingPath = require.resolve(`./build/${common.buildType}/binding`);
-const addonBinding = require(addonBindingPath);
+const addon = require(`./build/${common.buildType}/binding`);
 
-const nsolidBinding = internalBinding('nsolid_api');
-const { nsolid_consts } = nsolidBinding;
-const nsolid = require('nsolid');
-const api = require(require.resolve('@opentelemetry/api',
-                                    { paths: [fixtures.fixturesDir] }));
+const binding = internalBinding('nsolid_api');
+const c = binding.nsolid_consts;
 
 const expectedTraces = [
   {
     attributes: {
-      'http.url': 'http://localhost/ma\u00f1ana',
+      'http.url': 'http://localhost/mañana',
     },
-    end_reason: addonBinding.kSpanEndOk,
-    name: 'Espa\u00f1a',
+    end_reason: addon.kSpanEndOk,
+    name: 'España',
     parentId: '0000000000000000',
-    thread_id: 0,
-    kind: addonBinding.kClient,
-    type: addonBinding.kSpanCustom,
-    status: {
-      code: api.SpanStatusCode.OK,
+    spanId: '0000000000000001',
+    kind: addon.kClient,
+    type: addon.kSpanCustom,
+  },
+  {
+    attributes: {
+      'http.url': 'http://localhost/��',
     },
+    end_reason: addon.kSpanEndOk,
+    name: 'España 日本 😀',
+    parentId: '0000000000000000',
+    spanId: '0000000000000002',
+    kind: addon.kClient,
+    type: addon.kSpanCustom,
   },
 ];
 
-checkTracesOnExit(addonBinding, expectedTraces);
+checkTracesOnExit(addon, expectedTraces);
 
 setupNSolid({ lookup: false }, common.mustCall(() => {
-  if (!nsolid.otel.register(api)) {
-    throw new Error('Error registering api');
+  function push({ nums, count, strings }) {
+    binding.pushSpanRecord(nums, count, strings);
   }
 
-  const tracer = api.trace.getTracer('test');
-  const span = tracer.startSpan('initial_name', { kind: api.SpanKind.CLIENT });
-
-  function pushSpanName() {
-    nsolidBinding.pushSpanDataString(span.spanIdHigh,
-                                     span.spanIdLow,
-                                     nsolid_consts.kSpanName,
-                                     'Espa\u00f1a');
+  function start(id, name, url) {
+    const fields = { id, traceId: [0, 0, 0, id[1]], kind: addon.kClient };
+    push(encodeSpanRecord(startRecord(
+      c, fields,
+      [c.kSpanRecordName, name],
+      [c.kSpanRecordBuiltinString, c.kSpanHttpReqUrl, url])));
   }
 
-  function pushSpanUrl() {
-    nsolidBinding.pushSpanDataString3(span.spanIdHigh,
-                                      span.spanIdLow,
-                                      nsolid_consts.kSpanHttpReqUrl,
-                                      'http:',
-                                      'localhost',
-                                      '/ma\u00f1ana');
-  }
-
+  const getCount = common.isDebug ?
+    internalBinding('debug').getV8FastApiCallCount : () => 0;
+  eval('%PrepareFunctionForOptimization(push)');
+  eval('%OptimizeFunctionOnNextCall(push)');
+  const before = getCount('nsolid.pushSpanRecord');
+  start([0, 1], 'Espa\u00f1a', 'http://localhost/ma\u00f1ana');
   if (common.isDebug) {
-    const { getV8FastApiCallCount } = internalBinding('debug');
-    assert.strictEqual(getV8FastApiCallCount('nsolid.pushSpanDataString'), 0);
-    assert.strictEqual(getV8FastApiCallCount('nsolid.pushSpanDataString3'), 0);
-
-    eval('%PrepareFunctionForOptimization(pushSpanName)');
-    pushSpanName();
-    eval('%PrepareFunctionForOptimization(pushSpanUrl)');
-    pushSpanUrl();
-
-    assert.strictEqual(getV8FastApiCallCount('nsolid.pushSpanDataString'), 0);
-    assert.strictEqual(getV8FastApiCallCount('nsolid.pushSpanDataString3'), 0);
-
-    eval('%OptimizeFunctionOnNextCall(pushSpanName)');
-    pushSpanName();
-    eval('%OptimizeFunctionOnNextCall(pushSpanUrl)');
-    pushSpanUrl();
-
-    assert.strictEqual(getV8FastApiCallCount('nsolid.pushSpanDataString'), 1);
-    assert.strictEqual(getV8FastApiCallCount('nsolid.pushSpanDataString3'), 1);
-  } else {
-    pushSpanName();
-    pushSpanUrl();
+    assert.strictEqual(getCount('nsolid.pushSpanRecord'), before + 1);
   }
-
-  span.setStatus({ code: api.SpanStatusCode.OK });
-  span.end();
+  // A low surrogate before a high one is two lone surrogates.
+  start([0, 2], 'Espa\u00f1a \u65e5\u672c \ud83d\ude00',
+        'http://localhost/\udc00\ud800');
+  if (common.isDebug) {
+    assert.strictEqual(getCount('nsolid.pushSpanRecord'), before + 1);
+  }
+  push(encodeSpanRecord(endRecord(c, { id: [0, 1] })));
+  push(encodeSpanRecord(endRecord(c, { id: [0, 2] })));
 
   setTimeout(() => {}, 100);
 }));

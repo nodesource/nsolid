@@ -48,6 +48,7 @@ using nsuv::ns_timer;
 
 using tracing::Span;
 using tracing::SpanItem;
+using tracing::SpanRecord;
 
 using v8::ArrayBuffer;
 using v8::BackingStore;
@@ -2754,255 +2755,73 @@ void BindingData::PushServerBucketImpl(BindingData* data,
   data->env()->envinst_->PushServerBucket(val, std::move(attrs));
 }
 
-void BindingData::SlowPushSpanDataDouble(
-    const FunctionCallbackInfo<Value>& args) {
-  DCHECK(args.Length() == 4 || args.Length() == 5);
-  DCHECK(args.Length() == 4 || args[4]->IsNumber());
-  DCHECK(args[0]->IsUint32());
-  DCHECK(args[1]->IsUint32());
-  DCHECK(args[2]->IsUint32());
-  DCHECK(args[3]->IsNumber());
-  uint64_t span_id =
-      (uint64_t{args[0].As<Uint32>()->Value()} << 32) |
-      args[1].As<Uint32>()->Value();
-  uint32_t type = args[2].As<Uint32>()->Value();
-  double val = args[3].As<Number>()->Value();
-  double monotonic = args.Length() == 5
-                         ? args[4].As<Number>()->Value()
-                         : std::numeric_limits<double>::quiet_NaN();
-  PushSpanDataDoubleImpl(PrincipalRealm::GetBindingData<BindingData>(args),
-                         span_id,
-                         type,
-                         val,
-                         monotonic);
+// Copies the numbers of a span record from a Float64Array. Records too short
+// to name their span are ignored. CopyContents() creates no handles, which
+// would otherwise pile up in the caller's scope during fast calls.
+static bool CopySpanRecordNums(v8::Local<v8::Value> value,
+                               uint32_t count,
+                               SpanRecord* record) {
+  Local<Float64Array> nums = value.As<Float64Array>();
+  if (count < 3 || count > nums->Length()) {
+    return false;
+  }
+  record->nums.resize(count);
+  nums->CopyContents(record->nums.data(), count * sizeof(double));
+  const double* data = record->nums.data();
+  // The span ID words.
+  for (size_t i = 1; i < 3; i++) {
+    if (!(data[i] >= 0 && data[i] <= UINT32_MAX)) {
+      return false;
+    }
+  }
+  return true;
 }
 
-void BindingData::FastPushSpanDataDouble(v8::Local<v8::Object> receiver,
-                                         uint32_t span_id_high,
-                                         uint32_t span_id_low,
-                                         uint32_t type,
-                                         double val,
-                                         double monotonic) {
-  TRACK_V8_FAST_API_CALL("nsolid.pushSpanDataDouble");
-  const uint64_t span_id =
-      (uint64_t{span_id_high} << 32) | span_id_low;
-  PushSpanDataDoubleImpl(
-      FromJSObject<BindingData>(receiver), span_id, type, val, monotonic);
-}
-
-void BindingData::PushSpanDataDoubleImpl(BindingData* data,
-                                         uint64_t span_id,
-                                         uint32_t type,
-                                         double val,
-                                         double monotonic) {
-  Span::PropType prop_type = static_cast<Span::PropType>(type);
-  EnvInst* envinst = data->env()->envinst_.get();
-  std::unique_ptr<tracing::SpanPropBase> prop;
-  if (prop_type == Span::kSpanStart) {
-    prop = Span::createSpanProp(
-        prop_type,
-        Span::StartTime{.timestamp = val,
-                        .monotonic = monotonic,
-                        .thread_name = envinst->GetThreadName()});
+void BindingData::SlowPushSpanRecord(const FunctionCallbackInfo<Value>& args) {
+  CHECK(args[0]->IsFloat64Array());
+  CHECK(args[1]->IsUint32());
+  CHECK(args[2]->IsString());
+  SpanRecord record;
+  if (!CopySpanRecordNums(args[0], args[1].As<Uint32>()->Value(), &record)) {
+    return;
+  }
+  Isolate* isolate = args.GetIsolate();
+  Local<String> strings = args[2].As<String>();
+  const uint32_t length = strings->Length();
+  if (strings->IsOneByte()) {
+    record.latin1.resize(length);
+    strings->WriteOneByteV2(
+        isolate, 0, length, reinterpret_cast<uint8_t*>(record.latin1.data()));
   } else {
-    prop = Span::createSpanProp<double>(prop_type, val);
+    record.utf16.resize(length);
+    strings->WriteV2(
+        isolate, 0, length, reinterpret_cast<uint16_t*>(record.utf16.data()));
+  }
+  PushSpanRecordImpl(FromJSObject<BindingData>(args.This()), std::move(record));
+}
+
+void BindingData::FastPushSpanRecord(v8::Local<v8::Object> receiver,
+                                     v8::Local<v8::Value> nums,
+                                     uint32_t count,
+                                     const FastOneByteString& strings) {
+  TRACK_V8_FAST_API_CALL("nsolid.pushSpanRecord");
+  SpanRecord record;
+  if (!CopySpanRecordNums(nums, count, &record)) {
+    return;
+  }
+  record.latin1.assign(strings.data, strings.length);
+  PushSpanRecordImpl(FromJSObject<BindingData>(receiver), std::move(record));
+}
+
+void BindingData::PushSpanRecordImpl(BindingData* data, SpanRecord&& record) {
+  EnvInst* envinst = data->env()->envinst_.get();
+  const uint64_t span_id = (static_cast<uint64_t>(record.nums[1]) << 32) |
+                           static_cast<uint64_t>(record.nums[2]);
+  if (record.nums[0] == Span::kSpanRecordStart) {
+    record.thread_name = envinst->GetThreadName();
   }
   EnvList::Inst()->GetTracer()->pushSpanData(
-      SpanItem{ span_id, envinst->thread_id(), std::move(prop) });
-}
-
-static const uint32_t* SpanStartIds(v8::Local<v8::Value> value) {
-  Local<Uint32Array> ids = value.As<Uint32Array>();
-  DCHECK_EQ(ids->Length(), 8);
-  DCHECK(ids->HasBuffer());  // Callers must pass an off-heap view.
-  return reinterpret_cast<const uint32_t*>(
-      static_cast<const uint8_t*>(ids->Buffer()->Data()) + ids->ByteOffset());
-}
-
-void BindingData::SlowPushSpanStart(const FunctionCallbackInfo<Value>& args) {
-  CHECK(args[0]->IsUint32Array());
-  CHECK(args[1]->IsNumber());
-  CHECK(args[2]->IsNumber());
-  PushSpanStartImpl(FromJSObject<BindingData>(args.This()),
-                    SpanStartIds(args[0]),
-                    args[1].As<Number>()->Value(),
-                    args[2].As<Number>()->Value());
-}
-
-void BindingData::FastPushSpanStart(v8::Local<v8::Object> receiver,
-                                    v8::Local<v8::Value> ids,
-                                    double start,
-                                    double monotonic) {
-  TRACK_V8_FAST_API_CALL("nsolid.pushSpanStart");
-  PushSpanStartImpl(
-      FromJSObject<BindingData>(receiver), SpanStartIds(ids), start, monotonic);
-}
-
-void BindingData::PushSpanStartImpl(BindingData* data,
-                                    const uint32_t* ids,
-                                    double start,
-                                    double monotonic) {
-  const uint64_t span_id = (uint64_t{ids[0]} << 32) | ids[1];
-  EnvInst* envinst = data->env()->envinst_.get();
-  auto prop = Span::createSpanProp(
-      Span::kSpanStart,
-      Span::StartTime{.timestamp = start,
-                      .monotonic = monotonic,
-                      .has_ids = true,
-                      .trace_id = {ids[2], ids[3], ids[4], ids[5]},
-                      .parent_id = (uint64_t{ids[6]} << 32) | ids[7],
-                      .thread_name = envinst->GetThreadName()});
-  EnvList::Inst()->GetTracer()->pushSpanData(
-      SpanItem{span_id, envinst->thread_id(), std::move(prop)});
-}
-
-void BindingData::SlowPushSpanDataUint64(
-    const FunctionCallbackInfo<Value>& args) {
-  DCHECK_EQ(args.Length(), 4);
-  DCHECK(args[0]->IsUint32());
-  DCHECK(args[1]->IsUint32());
-  DCHECK(args[2]->IsUint32());
-  DCHECK(args[3]->IsNumber());
-  uint64_t span_id =
-      (uint64_t{args[0].As<Uint32>()->Value()} << 32) |
-      args[1].As<Uint32>()->Value();
-  uint32_t type = args[2].As<Uint32>()->Value();
-  uint64_t val = args[3].As<Number>()->Value();
-  PushSpanDataUint64Impl(PrincipalRealm::GetBindingData<BindingData>(args),
-                         span_id,
-                         type,
-                         val);
-}
-
-
-void BindingData::FastPushSpanDataUint64(v8::Local<v8::Object> receiver,
-                                         uint32_t span_id_high,
-                                         uint32_t span_id_low,
-                                         uint32_t type,
-                                         uint64_t val) {
-  TRACK_V8_FAST_API_CALL("nsolid.pushSpanDataUint64");
-  const uint64_t span_id =
-      (uint64_t{span_id_high} << 32) | span_id_low;
-  PushSpanDataUint64Impl(FromJSObject<BindingData>(receiver),
-                         span_id,
-                         type,
-                         val);
-}
-
-
-void BindingData::PushSpanDataUint64Impl(BindingData* data,
-                                         uint64_t span_id,
-                                         uint32_t type,
-                                         uint64_t val) {
-  Span::PropType prop_type = static_cast<Span::PropType>(type);
-  auto prop = Span::createSpanProp<uint64_t>(prop_type, val);
-  EnvInst* envinst = data->env()->envinst_.get();
-  EnvList::Inst()->GetTracer()->pushSpanData(
-      SpanItem{ span_id, envinst->thread_id(), std::move(prop) });
-}
-
-void BindingData::SlowPushSpanDataString(
-    const FunctionCallbackInfo<Value>& args) {
-  Isolate* isolate = args.GetIsolate();
-  DCHECK_EQ(args.Length(), 4);
-  DCHECK(args[0]->IsUint32());
-  DCHECK(args[1]->IsUint32());
-  DCHECK(args[2]->IsUint32());
-  DCHECK(args[3]->IsString());
-  uint64_t span_id =
-      (uint64_t{args[0].As<Uint32>()->Value()} << 32) |
-      args[1].As<Uint32>()->Value();
-  uint32_t type = args[2].As<Uint32>()->Value();
-  Local<String> value_s = args[3].As<String>();
-  BindingData* data = FromJSObject<BindingData>(args.This());
-  const std::string val = *node::Utf8Value(isolate, value_s);
-  PushSpanDataStringImpl(data, span_id, type, val);
-}
-
-
-void BindingData::FastPushSpanDataString(v8::Local<v8::Object> receiver,
-                                         uint32_t span_id_high,
-                                         uint32_t span_id_low,
-                                         uint32_t type,
-                                         const FastOneByteString& val) {
-  const uint64_t span_id =
-      (uint64_t{span_id_high} << 32) | span_id_low;
-  TRACK_V8_FAST_API_CALL("nsolid.pushSpanDataString");
-  PushSpanDataStringImpl(FromJSObject<BindingData>(receiver),
-                         span_id,
-                         type,
-                         OneByteToUtf8(val));
-}
-
-
-void BindingData::PushSpanDataStringImpl(BindingData* data,
-                                         uint64_t span_id,
-                                         uint32_t type,
-                                         const std::string& val) {
-  Span::PropType prop_type = static_cast<Span::PropType>(type);
-  auto prop = Span::createSpanProp<std::string>(prop_type, val);
-  EnvInst* envinst = data->env()->envinst_.get();
-  EnvList::Inst()->GetTracer()->pushSpanData(
-      SpanItem{ span_id, envinst->thread_id(), std::move(prop) });
-}
-
-
-void BindingData::SlowPushSpanDataString3(
-    const FunctionCallbackInfo<Value>& args) {
-  Isolate* isolate = args.GetIsolate();
-  DCHECK_EQ(args.Length(), 6);
-  DCHECK(args[0]->IsUint32());
-  DCHECK(args[1]->IsUint32());
-  DCHECK(args[2]->IsUint32());
-  DCHECK(args[3]->IsString());
-  DCHECK(args[4]->IsString());
-  DCHECK(args[5]->IsString());
-  uint64_t span_id =
-      (uint64_t{args[0].As<Uint32>()->Value()} << 32) |
-      args[1].As<Uint32>()->Value();
-  uint32_t type = args[2].As<Uint32>()->Value();
-  Local<String> value_s1 = args[3].As<String>();
-  Local<String> value_s2 = args[4].As<String>();
-  Local<String> value_s3 = args[5].As<String>();
-  BindingData* data = FromJSObject<BindingData>(args.This());
-  const std::string val1 = *node::Utf8Value(isolate, value_s1);
-  const std::string val2 = *node::Utf8Value(isolate, value_s2);
-  const std::string val3 = *node::Utf8Value(isolate, value_s3);
-  PushSpanDataStringImpl3(data, span_id, type, val1, val2, val3);
-}
-
-
-void BindingData::FastPushSpanDataString3(v8::Local<v8::Object> receiver,
-                                          uint32_t span_id_high,
-                                          uint32_t span_id_low,
-                                          uint32_t type,
-                                          const FastOneByteString& val1,
-                                          const FastOneByteString& val2,
-                                          const FastOneByteString& val3) {
-  const uint64_t span_id =
-      (uint64_t{span_id_high} << 32) | span_id_low;
-  TRACK_V8_FAST_API_CALL("nsolid.pushSpanDataString3");
-  PushSpanDataStringImpl3(FromJSObject<BindingData>(receiver),
-                          span_id,
-                          type,
-                         OneByteToUtf8(val1),
-                         OneByteToUtf8(val2),
-                         OneByteToUtf8(val3));
-}
-
-void BindingData::PushSpanDataStringImpl3(BindingData* data,
-                                          uint64_t span_id,
-                                          uint32_t type,
-                                          const std::string& val1,
-                                          const std::string& val2,
-                                          const std::string& val3) {
-  Span::PropType prop_type = static_cast<Span::PropType>(type);
-  ASSERT_EQ(prop_type, Span::kSpanHttpReqUrl);
-  auto prop =
-      Span::createSpanProp<std::string>(prop_type, val1 + "//" + val2 + val3);
-  EnvInst* envinst = data->env()->envinst_.get();
-  EnvList::Inst()->GetTracer()->pushSpanData(
-      SpanItem{ span_id, envinst->thread_id(), std::move(prop) });
+      SpanItem{span_id, envinst->thread_id(), std::move(record)});
 }
 
 static double WallTimeMs() {
@@ -3761,16 +3580,8 @@ v8::CFunction BindingData::fast_push_dns_bucket_(
     v8::CFunction::Make(FastPushDnsBucket));
 v8::CFunction BindingData::fast_push_server_bucket_(
     v8::CFunction::Make(FastPushServerBucket));
-v8::CFunction BindingData::fast_push_span_data_double_(
-    v8::CFunction::Make(FastPushSpanDataDouble));
-v8::CFunction BindingData::fast_push_span_start_(
-    v8::CFunction::Make(FastPushSpanStart));
-v8::CFunction BindingData::fast_push_span_data_uint64_(
-    v8::CFunction::Make(FastPushSpanDataUint64));
-v8::CFunction BindingData::fast_push_span_data_string_(
-    v8::CFunction::Make(FastPushSpanDataString));
-v8::CFunction BindingData::fast_push_span_data_string3_(
-    v8::CFunction::Make(FastPushSpanDataString3));
+v8::CFunction BindingData::fast_push_span_record_(
+    v8::CFunction::Make(FastPushSpanRecord));
 v8::CFunction BindingData::fast_get_span_id_(
     v8::CFunction::Make(FastGetSpanId));
 v8::CFunction BindingData::fast_get_trace_id_(
@@ -3807,29 +3618,9 @@ void BindingData::Initialize(Local<Object> target,
                 &fast_push_server_bucket_);
   SetFastMethod(context,
                 target,
-                "pushSpanDataDouble",
-                SlowPushSpanDataDouble,
-                &fast_push_span_data_double_);
-  SetFastMethod(context,
-                target,
-                "pushSpanStart",
-                SlowPushSpanStart,
-                &fast_push_span_start_);
-  SetFastMethod(context,
-                target,
-                "pushSpanDataUint64",
-                SlowPushSpanDataUint64,
-                &fast_push_span_data_uint64_);
-  SetFastMethod(context,
-                target,
-                "pushSpanDataString",
-                SlowPushSpanDataString,
-                &fast_push_span_data_string_);
-  SetFastMethod(context,
-                target,
-                "pushSpanDataString3",
-                SlowPushSpanDataString3,
-                &fast_push_span_data_string3_);
+                "pushSpanRecord",
+                SlowPushSpanRecord,
+                &fast_push_span_record_);
   SetFastMethod(context,
                 target,
                 "getSpanId",
@@ -3911,8 +3702,7 @@ void BindingData::Initialize(Local<Object> target,
                    OneByteString(isolate, #Name),                              \
                    Integer::New(isolate, Span::Name)).Check();
   NSOLID_SPAN_DNS_TYPES(V)
-  NSOLID_SPAN_PROP_TYPES_STRINGS(V)
-  NSOLID_SPAN_PROP_TYPES_NUMBERS(V)
+  NSOLID_SPAN_RECORD_TAGS(V)
 #undef V
 
 #define V(Enum, Type, CName, JSName)                                           \
@@ -4016,20 +3806,8 @@ void BindingData::RegisterExternalReferences(
   registry->Register(SlowPushServerBucket);
   registry->Register(fast_push_server_bucket_);
 
-  registry->Register(SlowPushSpanDataDouble);
-  registry->Register(fast_push_span_data_double_);
-
-  registry->Register(SlowPushSpanStart);
-  registry->Register(fast_push_span_start_);
-
-  registry->Register(SlowPushSpanDataUint64);
-  registry->Register(fast_push_span_data_uint64_);
-
-  registry->Register(SlowPushSpanDataString);
-  registry->Register(fast_push_span_data_string_);
-
-  registry->Register(SlowPushSpanDataString3);
-  registry->Register(fast_push_span_data_string3_);
+  registry->Register(SlowPushSpanRecord);
+  registry->Register(fast_push_span_record_);
 
   registry->Register(SlowGetSpanId);
   registry->Register(fast_get_span_id_);

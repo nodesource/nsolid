@@ -28,22 +28,42 @@ namespace tracing {
   V(kDnsResolve)                                                               \
   V(kDnsReverse)
 
-#define NSOLID_SPAN_PROP_TYPES_STRINGS(V)                                      \
-  V(kSpanCustomAttrs)                                                          \
-  V(kSpanLink)                                                                 \
-  V(kSpanEvent)                                                                \
-  V(kSpanName)                                                                 \
-  V(kSpanParentSpanId)                                                         \
-  V(kSpanSpanId)                                                               \
-  V(kSpanStatusMsg)                                                            \
-  V(kSpanTraceId)
-#define NSOLID_SPAN_PROP_TYPES_NUMBERS(V)                                      \
-  V(kSpanStart)                                                                \
-  V(kSpanEnd)                                                                  \
-  V(kSpanEndReason)                                                            \
-  V(kSpanKind)                                                                 \
-  V(kSpanStatusCode)                                                           \
-  V(kSpanType)
+// Each sampled span is sent from JS as a start record and an end record. A
+// record is a list of numbers plus one string holding all of its strings,
+// each referenced by its length in UTF-16 code units, in order:
+//
+//   start: kSpanRecordStart, span id high, low, trace id words [4], parent span
+//          id high, low, start, monotonic start (NaN if none), type, kind
+//   end:   kSpanRecordEnd, span id high, low, end, end reason, status code
+//
+// followed by any number of entries, each a tag and its fields:
+//
+//   kSpanRecordName, kSpanRecordStatusMsg, kSpanRecordTraceId,
+//   kSpanRecordParentId, kSpanRecordEvent, kSpanRecordLink: string
+//   kSpanRecordBuiltinNumber: attribute type, number
+//   kSpanRecordBuiltinString: attribute type, string
+//   kSpanRecordBool, kSpanRecordNumber: key, number
+//   kSpanRecordString, kSpanRecordJson: key, string
+//   kSpanRecordDelete: key
+//
+// Events, links and kSpanRecordJson values are JSON text built by JS. Custom
+// attributes set to null are sent as kSpanRecordDelete.
+#define NSOLID_SPAN_RECORD_TAGS(V)                                             \
+  V(kSpanRecordStart)                                                          \
+  V(kSpanRecordEnd)                                                            \
+  V(kSpanRecordName)                                                           \
+  V(kSpanRecordStatusMsg)                                                      \
+  V(kSpanRecordTraceId)                                                        \
+  V(kSpanRecordParentId)                                                       \
+  V(kSpanRecordBuiltinNumber)                                                  \
+  V(kSpanRecordBuiltinString)                                                  \
+  V(kSpanRecordBool)                                                           \
+  V(kSpanRecordNumber)                                                         \
+  V(kSpanRecordString)                                                         \
+  V(kSpanRecordJson)                                                           \
+  V(kSpanRecordDelete)                                                         \
+  V(kSpanRecordEvent)                                                          \
+  V(kSpanRecordLink)
 
 #define NSOLID_SPAN_BASE_ATTRS_STRINGS(V)                                      \
   V(kSpanThreadName, std::string, thread_name, thread.name)
@@ -99,21 +119,32 @@ namespace tracing {
   NSOLID_SPAN_DNS_ATTRS_NUMBERS(V)                                             \
   NSOLID_SPAN_HTTP_ATTRS_NUMBERS(V)
 
+class SpanRecordReader;
 
-// Predefinitions
-class SpanPropBase;
+// A start or end record as copied from JS. The strings are kept as Latin-1 or
+// as UTF-16 code units, as V8 stored them, and converted to UTF-8 on the
+// N|Solid thread.
+struct SpanRecord {
+  std::vector<double> nums;
+  std::string latin1;
+  std::u16string utf16;
+  // The JS thread's name when the span starts. Start records only.
+  std::string thread_name;
+};
 
 class Span {
  public:
-  enum PropType {
+  enum RecordTag {
 #define V(Enum)                                                                \
     Enum,
-  NSOLID_SPAN_PROP_TYPES_STRINGS(V)
-  NSOLID_SPAN_PROP_TYPES_NUMBERS(V)
+    NSOLID_SPAN_RECORD_TAGS(V)
 #undef V
+  };
+
+  enum AttrType {
 #define V(Enum, Type, CName, JSName)                                           \
     Enum,
-  NSOLID_SPAN_ATTRS(V)
+    NSOLID_SPAN_ATTRS(V)
 #undef V
   };
 
@@ -124,30 +155,22 @@ class Span {
 #undef V
   };
 
-  // Wall-clock start (timestamp); end = timestamp + (now - monotonic).
-  // When has_ids is set, the span, trace and parent IDs travel here as numbers
-  // and are hex-encoded once when the span is created.
-  // thread_name is the JS thread's name when the span starts.
-  struct StartTime {
-    double timestamp;
-    double monotonic;
-    bool has_ids = false;
-    std::array<uint32_t, 4> trace_id = {};
-    uint64_t parent_id = 0;
-    std::string thread_name;
-  };
-
   static const char* traceTypeToString(const Tracer::SpanType& type);
-
-  template <typename T>
-  static std::unique_ptr<SpanPropBase> createSpanProp(PropType type, T value);
 
  private:
   explicit Span(uint64_t thread_id);
 
-  void add_prop(const SpanPropBase& prop, uint64_t span_id);
-  void add_attribute(const SpanPropBase& prop);
+  // Both return false if the record is malformed. The span is then dropped.
+  bool apply_start(SpanRecordReader* reader,
+                   uint64_t span_id,
+                   const std::string& thread_name);
+  bool apply_end(SpanRecordReader* reader);
+  bool apply_entries(SpanRecordReader* reader);
+  bool add_builtin(uint32_t type, double value);
+  bool add_builtin(uint32_t type, const std::string& value);
+  // Wall-clock end from the monotonic start, for spans ended by N|Solid.
   void end();
+  void finish_attrs();
 
   Tracer::SpanType type() const;
 
@@ -157,37 +180,10 @@ class Span {
   std::optional<double> start_monotonic_;
 };
 
-
-class SpanPropBase {
- public:
-  explicit SpanPropBase(const Span::PropType& t): type_(t) {}
-
-  virtual ~SpanPropBase() {}
-
-  template <typename Type>
-  const Type& val() const;
-
-  Span::PropType type() const { return type_; }
- private:
-  Span::PropType type_;
-};
-
-
-template <typename Type>
-class SpanProp: public SpanPropBase {
- public:
-  explicit SpanProp(const Span::PropType& t, Type v)
-      : SpanPropBase(t), value_(std::move(v)) {}
-  const Type& val() const { return value_; }
- private:
-  Type value_;
-};
-
-
 struct SpanItem {
   uint64_t span_id = 0;
   uint64_t thread_id = -1;
-  std::unique_ptr<SpanPropBase> prop;
+  SpanRecord record;
 };
 
 
@@ -230,20 +226,6 @@ class NODE_EXTERN TracerImpl {
   TSList<TraceHookStor> trace_hook_list_;
   std::atomic<uint32_t> ts_trace_flags_ = { 0 };
 };
-
-
-template <typename T>
-std::unique_ptr<SpanPropBase> Span::createSpanProp(Span::PropType type,
-                                                   T value) {
-  return std::make_unique<SpanProp<T>>(type, std::move(value));
-}
-
-
-
-template <typename Type>
-const Type& SpanPropBase::val() const {
-  return static_cast<const SpanProp<Type>&>(*this).val();
-}
 
 }  // namespace tracing
 }  // namespace nsolid

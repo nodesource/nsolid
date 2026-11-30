@@ -12,6 +12,10 @@
 namespace node {
 namespace nsolid {
 
+namespace tracing {
+struct SpanRecord;
+}  // namespace tracing
+
 class BindingData : public SnapshotableObject {
  public:
   BindingData(Realm* realm, v8::Local<v8::Object> object);
@@ -68,72 +72,16 @@ class BindingData : public SnapshotableObject {
                                    const std::string& route,
                                    const std::string& error_type);
 
-  static void SlowPushSpanDataDouble(
+  // nums is an off-heap Float64Array holding count numbers of a span record,
+  // and strings all of its strings joined. See NSOLID_SPAN_RECORD_TAGS.
+  static void SlowPushSpanRecord(
       const v8::FunctionCallbackInfo<v8::Value>& args);
-  static void FastPushSpanDataDouble(v8::Local<v8::Object> receiver,
-                                     uint32_t span_id_high,
-                                     uint32_t span_id_low,
-                                     uint32_t type,
-                                     double val,
-                                     double monotonic);
-  static void PushSpanDataDoubleImpl(BindingData* data,
-                                     uint64_t span_id,
-                                     uint32_t type,
-                                     double val,
-                                     double monotonic);
-
-  // ids is an off-heap Uint32Array(8): span id high/low, trace id words,
-  // parent span id high/low. Kept under 8 arguments so the fast path is also
-  // taken on macOS arm64.
-  static void SlowPushSpanStart(
-      const v8::FunctionCallbackInfo<v8::Value>& args);
-  static void FastPushSpanStart(v8::Local<v8::Object> receiver,
-                                v8::Local<v8::Value> ids,
-                                double start,
-                                double monotonic);
-  static void PushSpanStartImpl(BindingData* data,
-                                const uint32_t* ids,
-                                double start,
-                                double monotonic);
-
-  static void SlowPushSpanDataUint64(
-      const v8::FunctionCallbackInfo<v8::Value>& args);
-  static void FastPushSpanDataUint64(v8::Local<v8::Object> receiver,
-                                     uint32_t span_id_high,
-                                     uint32_t span_id_low,
-                                     uint32_t type,
-                                     uint64_t val);
-  static void PushSpanDataUint64Impl(BindingData* data,
-                                     uint64_t span_id,
-                                     uint32_t type,
-                                     uint64_t val);
-
-  static void SlowPushSpanDataString(
-      const v8::FunctionCallbackInfo<v8::Value>& args);
-  static void FastPushSpanDataString(v8::Local<v8::Object> receiver,
-                                     uint32_t span_id_high,
-                                     uint32_t span_id_low,
-                                     uint32_t type,
-                                     const v8::FastOneByteString& val);
-  static void PushSpanDataStringImpl(BindingData* data,
-                                     uint64_t span_id,
-                                     uint32_t type,
-                                     const std::string& val);
-  static void SlowPushSpanDataString3(
-      const v8::FunctionCallbackInfo<v8::Value>& args);
-  static void FastPushSpanDataString3(v8::Local<v8::Object> receiver,
-                                      uint32_t span_id_high,
-                                      uint32_t span_id_low,
-                                      uint32_t type,
-                                      const v8::FastOneByteString& val1,
-                                      const v8::FastOneByteString& val2,
-                                      const v8::FastOneByteString& val3);
-  static void PushSpanDataStringImpl3(BindingData* data,
-                                     uint64_t span_id,
-                                     uint32_t type,
-                                     const std::string& val1,
-                                     const std::string& val2,
-                                     const std::string& val3);
+  static void FastPushSpanRecord(v8::Local<v8::Object> receiver,
+                                 v8::Local<v8::Value> nums,
+                                 uint32_t count,
+                                 const v8::FastOneByteString& strings);
+  static void PushSpanRecordImpl(BindingData* data,
+                                 tracing::SpanRecord&& record);
 
   // Fast API versions for GetSpanId and GetTraceId
   static void SlowGetSpanId(const v8::FunctionCallbackInfo<v8::Value>& args);
@@ -160,11 +108,7 @@ class BindingData : public SnapshotableObject {
   static v8::CFunction fast_push_client_bucket_;
   static v8::CFunction fast_push_dns_bucket_;
   static v8::CFunction fast_push_server_bucket_;
-  static v8::CFunction fast_push_span_data_double_;
-  static v8::CFunction fast_push_span_start_;
-  static v8::CFunction fast_push_span_data_uint64_;
-  static v8::CFunction fast_push_span_data_string_;
-  static v8::CFunction fast_push_span_data_string3_;
+  static v8::CFunction fast_push_span_record_;
   static v8::CFunction fast_get_span_id_;
   static v8::CFunction fast_get_trace_id_;
   static v8::CFunction fast_get_wall_time_;

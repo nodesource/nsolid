@@ -1,11 +1,19 @@
 // Flags: --expose-internals --no-warnings --allow-natives-syntax
 'use strict';
 
+// Span IDs with the high bit set, and built-in attributes, through both the
+// fallback and the fast call.
+
 const common = require('../../common');
 const assert = require('assert');
 const { internalBinding } = require('internal/test/binding');
 const { setupNSolid } = require('./utils');
 const { checkTracesOnExit } = require('../../common/nsolid-traces');
+const {
+  encodeSpanRecord,
+  endRecord,
+  startRecord,
+} = require('../../common/nsolid-span-record');
 const addon = require(`./build/${common.buildType}/binding`);
 const binding = internalBinding('nsolid_api');
 const c = binding.nsolid_consts;
@@ -26,50 +34,33 @@ checkTracesOnExit(addon, highs.map((high, i) => ({
 })));
 
 setupNSolid({ lookup: false }, common.mustCall(() => {
-  function pushStart(high) {
+  function push({ nums, count, strings }) {
+    binding.pushSpanRecord(nums, count, strings);
+  }
+
+  function span(i) {
+    const id = [highs[i], low];
+    const traceId = [0, 8, 16, 24].map(
+      (offset) => parseInt(traceIds[i].slice(offset, offset + 8), 16));
     const monotonic = performance.now();
-    binding.pushSpanDataDouble(high, low, c.kSpanStart,
-                               performance.timeOrigin + monotonic, monotonic);
+    const start = performance.timeOrigin + monotonic;
+    push(encodeSpanRecord(startRecord(
+      c, { id, traceId, start, monotonic },
+      [c.kSpanRecordName, 'span'],
+      [c.kSpanRecordBuiltinString, c.kSpanHttpReqUrl, 'http://localhost/'])));
+    push(encodeSpanRecord(endRecord(
+      c, { id },
+      [c.kSpanRecordBuiltinNumber, c.kSpanHttpStatusCode, 200])));
   }
 
-  function pushType(high) {
-    binding.pushSpanDataUint64(high, low, c.kSpanType, addon.kSpanCustom);
-  }
-
-  function pushName(high) {
-    binding.pushSpanDataString(high, low, c.kSpanName, 'span');
-  }
-
-  function pushUrl(high) {
-    binding.pushSpanDataString3(high, low, c.kSpanHttpReqUrl,
-                                'http:', 'localhost', '/');
-  }
-
-  // Exercise both the fallback and optimized numeric and string bindings.
-  const functions = [pushStart, pushType, pushName, pushUrl];
-  const names = ['Double', 'Uint64', 'String', 'String3'];
-  for (const fn of functions) {
-    eval('%PrepareFunctionForOptimization(fn)');
-    fn(highs[0]);
-  }
-  for (let i = 0; i < functions.length; i++) {
-    const fn = functions[i];
-    const getCount = common.isDebug ?
-      internalBinding('debug').getV8FastApiCallCount : undefined;
-    const name = `nsolid.pushSpanData${names[i]}`;
-    const before = getCount?.(name);
-    eval('%OptimizeFunctionOnNextCall(fn)');
-    fn(highs[1]);
-    if (getCount) assert.strictEqual(getCount(name), before + 1);
-  }
-
-  for (let i = 0; i < highs.length; i++) {
-    const high = highs[i];
-    binding.pushSpanDataString(high, low, c.kSpanSpanId,
-                               high.toString(16) + low.toString(16));
-    binding.pushSpanDataString(high, low, c.kSpanTraceId, traceIds[i]);
-    binding.pushSpanDataUint64(high, low, c.kSpanHttpStatusCode, 200);
-    binding.pushSpanDataDouble(high, low, c.kSpanEnd,
-                               performance.timeOrigin + performance.now());
+  eval('%PrepareFunctionForOptimization(push)');
+  span(0);
+  const getCount = common.isDebug ?
+    internalBinding('debug').getV8FastApiCallCount : undefined;
+  const before = getCount?.('nsolid.pushSpanRecord');
+  eval('%OptimizeFunctionOnNextCall(push)');
+  span(1);
+  if (getCount) {
+    assert.ok(getCount('nsolid.pushSpanRecord') >= before + 2);
   }
 }));

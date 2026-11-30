@@ -198,8 +198,12 @@ static void at_exit_cb() {
 
 static std::string print_trace(const Tracer::SpanStor& stor) {
   nlohmann::json attributes = json::parse(stor.attrs, nullptr, false);
+  // Skip what doesn't parse, as the agents do.
   for (const std::string& attr : stor.extra_attrs) {
-    attributes.merge_patch(json::parse(attr, nullptr, false));
+    nlohmann::json patch = json::parse(attr, nullptr, false);
+    if (patch.is_object()) {
+      attributes.merge_patch(patch);
+    }
   }
 
   nlohmann::json events = json::array();
