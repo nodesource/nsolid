@@ -3037,8 +3037,9 @@ void BindingData::FastGetSpanId(v8::Local<v8::Object> receiver,
   Local<Uint8Array> output = buffer.As<Uint8Array>();
   DCHECK_EQ(output->Length(), 8);
   DCHECK(output->HasBuffer());  // Callers must pass an off-heap view.
-  uint8_t* dst_data =
-      static_cast<uint8_t*>(output->Buffer()->Data()) + output->ByteOffset();
+  // Unlike Buffer(), GetContents() creates no handle that would pile up in
+  // the caller's scope.
+  uint8_t* dst_data = output->GetContents({}).data();
   auto* data = FromJSObject<BindingData>(receiver);
   utils::generate_random_buf(dst_data, 8, &data->tracing_id_state_);
 }
@@ -3060,8 +3061,8 @@ void BindingData::FastGetTraceId(v8::Local<v8::Object> receiver,
   Local<Uint8Array> output = buffer.As<Uint8Array>();
   DCHECK_EQ(output->Length(), 16);
   DCHECK(output->HasBuffer());  // Callers must pass an off-heap view.
-  uint8_t* dst_data =
-      static_cast<uint8_t*>(output->Buffer()->Data()) + output->ByteOffset();
+  // See FastGetSpanId().
+  uint8_t* dst_data = output->GetContents({}).data();
   auto* data = FromJSObject<BindingData>(receiver);
   utils::generate_random_buf(dst_data, 16, &data->tracing_id_state_);
 }
