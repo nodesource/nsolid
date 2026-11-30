@@ -149,6 +149,12 @@ warmup are excluded from timing.
 calls with explicit contexts. It exercises the built-in JavaScript ID
 helpers without measuring exporters or network work.
 
+`tracing-span-record.js` measures sampled spans through the OpenTelemetry API
+with 0, 5 or 20 attributes, passed at start or set one by one, and 0 or 2
+events. It measures the JavaScript thread, including the hand-off to the
+native span pipeline. No hook consumes the spans, so it doesn't measure the
+N|Solid thread or exporters.
+
 Use the standard comparison tool to collect repeated observations:
 
 ```console
