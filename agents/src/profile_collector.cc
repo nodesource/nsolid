@@ -68,6 +68,7 @@ void ProfileCollector::profile_cb(int status,
                                  ProfileType type,
                                  ProfileOptions options,
                                  WeakProfileCollector collector_wp) {
+  ScopedExitSignalBlock block_signals;
   SharedProfileCollector collector = collector_wp.lock();
   if (collector == nullptr) {
     return;
