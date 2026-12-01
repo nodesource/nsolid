@@ -659,6 +659,7 @@ ZmqAgent::ZmqAgent()
   ASSERT_EQ(0, uv_mutex_init(&start_lock_));
   ASSERT_EQ(0, uv_cond_init(&stop_cond_));
   ASSERT_EQ(0, uv_mutex_init(&stop_lock_));
+  ASSERT_EQ(0, profile_state_lock_.init(true));
   is_running = true;
 }
 
@@ -776,8 +777,10 @@ int ZmqAgent::stop(bool profile_stopped) {
 }
 
 void ZmqAgent::do_stop() {
+  nsuv::ns_mutex::scoped_lock lock(profile_state_lock_);
   send_exit();
   span_collector_.reset();
+  profile_collector_->Close();
   profile_collector_.reset();
   http_client_.reset(nullptr);
   command_handle_.reset(nullptr);
@@ -1329,6 +1332,7 @@ int ZmqAgent::config(const json& config) {
   // Don't config other endpoints if command handle is not to be configured
   if (command_handle_ != nullptr) {
     if (ZmqHandle::needs_reset(diff, ZmqDataHandle::restart_fields)) {
+      nsuv::ns_mutex::scoped_lock lock(profile_state_lock_);
       data_handle_.reset(nullptr);
       auto data = ZmqDataHandle::create(*this, config_);
       ret = std::get<int>(data);
@@ -2109,6 +2113,10 @@ void ZmqAgent::do_got_prof(ProfileType type,
   ProfileState& profile_state = profile_state_[type];
   // get and remove associated data from pending_profiles_map
   auto it = profile_state.pending_profiles_map.find(thread_id);
+  if (exiting_ && it == profile_state.pending_profiles_map.end()) {
+    // A start racing with stop may finish after its registration was rejected.
+    return;
+  }
   ASSERT(it != profile_state.pending_profiles_map.end());
   ProfileStor prof_stor = it->second;
   if (profileStreamComplete) {
@@ -2205,9 +2213,15 @@ int ZmqAgent::do_start_prof_init(const nlohmann::json& message,
       ASSERT(false);
   }
 
-  if (!data_handle_) {
-    // Don't send error message back as there's actually no connection
-    return UV_ENOTCONN;
+  SharedProfileCollector collector;
+  {
+    ScopedExitSignalBlock block_signals;
+    nsuv::ns_mutex::scoped_lock lock(profile_state_lock_);
+    if (exiting_ || !profile_collector_ || !data_handle_) {
+      // Don't send error message back as there's actually no connection
+      return UV_ENOTCONN;
+    }
+    collector = profile_collector_;
   }
 
   auto it = message.find("args");
@@ -2255,13 +2269,17 @@ int ZmqAgent::do_start_prof_init(const nlohmann::json& message,
     return UV_EINVAL;
   }
 
-  return (this->*start_profiling)(args, options);
+  return (this->*start_profiling)(args, options, collector);
 }
 
 int ZmqAgent::do_start_prof_end(int err,
                                 const std::string& req_id,
                                 ProfileType type,
                                 ProfileOptions&& options) {
+  if (exiting_) {
+    return UV_ENOTCONN;
+  }
+
   const char* cmd = ProfileTypeStr[type];
   if (err != 0) {
     return send_error_response(req_id, cmd, err);
@@ -2281,16 +2299,19 @@ int ZmqAgent::do_start_prof_end(int err,
   return send_command_message(cmd, req_id.c_str(), nullptr);
 }
 
-int ZmqAgent::do_start_cpu_prof(const nlohmann::json&, ProfileOptions& opts) {
+int ZmqAgent::do_start_cpu_prof(const nlohmann::json&,
+                                ProfileOptions& opts,
+                                const SharedProfileCollector& collector) {
   CPUProfileOptions& options = std::get<CPUProfileOptions>(opts);
   Debug("Starting CPU profile for thread %lu, duration: %lu\n",
         options.thread_id,
         options.duration);
-  return profile_collector_->StartCPUProfile(options);
+  return collector->StartCPUProfile(options);
 }
 
 int ZmqAgent::do_start_heap_prof(const nlohmann::json& args,
-                                 ProfileOptions& opts) {
+                                 ProfileOptions& opts,
+                                 const SharedProfileCollector& collector) {
   auto it = args.find(kTrackAllocations);
   if (it == args.end() || !it->is_boolean()) {
     return UV_EINVAL;
@@ -2302,11 +2323,12 @@ int ZmqAgent::do_start_heap_prof(const nlohmann::json& args,
         options.thread_id,
         options.duration);
 
-  return profile_collector_->StartHeapProfile(options);
+  return collector->StartHeapProfile(options);
 }
 
 int ZmqAgent::do_start_heap_sampl(const nlohmann::json& args,
-                                  ProfileOptions& opts) {
+                                  ProfileOptions& opts,
+                                  const SharedProfileCollector& collector) {
   HeapSamplingOptions& options = std::get<HeapSamplingOptions>(opts);
   auto it = args.find(kSampleInterval);
   if (it != args.end()) {
@@ -2339,15 +2361,16 @@ int ZmqAgent::do_start_heap_sampl(const nlohmann::json& args,
         options.thread_id,
         options.duration);
 
-  return profile_collector_->StartHeapSampling(options);
+  return collector->StartHeapSampling(options);
 }
 
 int ZmqAgent::do_start_heap_snapshot(const nlohmann::json&,
-                                     ProfileOptions& opts) {
+                                     ProfileOptions& opts,
+                                     const SharedProfileCollector& collector) {
   HeapSnapshotOptions& options = std::get<HeapSnapshotOptions>(opts);
   Debug("Starting Heap Snapshot for thread %lu\n", options.thread_id);
 
-  return profile_collector_->StartHeapSnapshot(options);
+  return collector->StartHeapSnapshot(options);
 }
 
 int ZmqAgent::start_profiling(const json& message,
@@ -2358,12 +2381,18 @@ int ZmqAgent::start_profiling(const json& message,
 }
 
 int ZmqAgent::start_profiling_from_js(const nlohmann::json& message) {
-  if (status_ == Unconfigured) {
+  if (exiting_ || status_ == Unconfigured) {
     return UV_ENOTCONN;
   }
 
   ProfileOptions options = CPUProfileOptions();
   int ret = do_start_prof_init(message, ProfileType::kCpu, options);
+  ScopedExitSignalBlock block_signals;
+  nsuv::ns_mutex::scoped_lock lock(profile_state_lock_);
+  if (exiting_) {
+    return UV_ENOTCONN;
+  }
+
   start_profiling_msg_q_.enqueue({
     ret,
     utils::generate_unique_id(),
@@ -2385,12 +2414,18 @@ int ZmqAgent::start_heap_profiling(const json& message,
 }
 
 int ZmqAgent::start_heap_profiling_from_js(const nlohmann::json& message) {
-  if (status_ == Unconfigured) {
+  if (exiting_ || status_ == Unconfigured) {
     return UV_ENOTCONN;
   }
 
   ProfileOptions options = HeapProfileOptions();
   int ret = do_start_prof_init(message, ProfileType::kHeapProf, options);
+  ScopedExitSignalBlock block_signals;
+  nsuv::ns_mutex::scoped_lock lock(profile_state_lock_);
+  if (exiting_) {
+    return UV_ENOTCONN;
+  }
+
   start_profiling_msg_q_.enqueue({
     ret,
     utils::generate_unique_id(),
@@ -2412,12 +2447,18 @@ int ZmqAgent::start_heap_sampling(const json& message,
 }
 
 int ZmqAgent::start_heap_sampling_from_js(const nlohmann::json& message) {
-  if (status_ == Unconfigured) {
+  if (exiting_ || status_ == Unconfigured) {
     return UV_ENOTCONN;
   }
 
   ProfileOptions options = HeapSamplingOptions();
   int ret = do_start_prof_init(message, ProfileType::kHeapSampl, options);
+  ScopedExitSignalBlock block_signals;
+  nsuv::ns_mutex::scoped_lock lock(profile_state_lock_);
+  if (exiting_) {
+    return UV_ENOTCONN;
+  }
+
   start_profiling_msg_q_.enqueue({
     ret,
     utils::generate_unique_id(),
@@ -2439,12 +2480,18 @@ int ZmqAgent::start_heap_snapshot(const json& message,
 }
 
 int ZmqAgent::start_heap_snapshot_from_js(const nlohmann::json& message) {
-  if (status_ == Unconfigured) {
+  if (exiting_ || status_ == Unconfigured) {
     return UV_ENOTCONN;
   }
 
   ProfileOptions options = HeapSnapshotOptions();
   int ret = do_start_prof_init(message, ProfileType::kHeapSnapshot, options);
+  ScopedExitSignalBlock block_signals;
+  nsuv::ns_mutex::scoped_lock lock(profile_state_lock_);
+  if (exiting_) {
+    return UV_ENOTCONN;
+  }
+
   start_profiling_msg_q_.enqueue({
     ret,
     utils::generate_unique_id(),
@@ -2754,6 +2801,7 @@ void ZmqAgent::auth_cb(CURLcode result,
 }
 
 int ZmqAgent::reset_command_handle(bool handshake_failed) {
+  nsuv::ns_mutex::scoped_lock lock(profile_state_lock_);
   // If the command handle needs to be restarted, restart the rest.
   command_handle_.reset(nullptr);
   data_handle_.reset(nullptr);

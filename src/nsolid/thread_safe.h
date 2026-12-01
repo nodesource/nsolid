@@ -3,8 +3,9 @@
 
 #if defined(NODE_WANT_INTERNALS) && NODE_WANT_INTERNALS
 
-#include "spinlock.h"
 #include "../../deps/nsuv/include/nsuv-inl.h"
+#include "spinlock.h"
+#include "util.h"
 
 #include <algorithm>
 #include <functional>
@@ -12,6 +13,11 @@
 #include <memory>
 #include <queue>
 #include <type_traits>
+
+#ifdef __POSIX__
+#include <pthread.h>
+#include <signal.h>
+#endif
 
 /* NSOLID_WUR -> NSOLID_WARN_UNUSED_RESULT */
 #if defined(_MSC_VER) && (_MSC_VER >= 1700)
@@ -28,6 +34,33 @@
 
 namespace node {
 namespace nsolid {
+
+// Exit hooks can join a thread waiting for a lock held by the signal receiver.
+class ScopedExitSignalBlock {
+ public:
+  ScopedExitSignalBlock() {
+#ifdef __POSIX__
+    sigset_t signals;
+    sigemptyset(&signals);
+    sigaddset(&signals, SIGINT);
+    sigaddset(&signals, SIGTERM);
+    sigaddset(&signals, SIGHUP);
+    CHECK_EQ(0, pthread_sigmask(SIG_BLOCK, &signals, &previous_));
+#endif
+  }
+  ~ScopedExitSignalBlock() {
+#ifdef __POSIX__
+    CHECK_EQ(0, pthread_sigmask(SIG_SETMASK, &previous_, nullptr));
+#endif
+  }
+  ScopedExitSignalBlock(const ScopedExitSignalBlock&) = delete;
+  ScopedExitSignalBlock& operator=(const ScopedExitSignalBlock&) = delete;
+
+ private:
+#ifdef __POSIX__
+  sigset_t previous_;
+#endif
+};
 
 template <typename DataType>
 struct TSQueue {

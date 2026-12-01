@@ -457,7 +457,8 @@ class ZmqAgent {
   };
 
   using StartProfiling = int (ZmqAgent::*)(const nlohmann::json&,
-                                           ProfileOptions&);
+                                           ProfileOptions&,
+                                           const SharedProfileCollector&);
 
   using ProfileStorMap = std::map<uint64_t, ProfileStor>;
 
@@ -571,17 +572,22 @@ class ZmqAgent {
                         ProfileType type,
                         ProfileOptions&& options);
 
-  // NOLINTNEXTLINE(runtime/references)
-  int do_start_cpu_prof(const nlohmann::json&, ProfileOptions& opts);
+  int do_start_cpu_prof(const nlohmann::json&,
+                        ProfileOptions& opts,  // NOLINT(runtime/references)
+                        const SharedProfileCollector& collector);
 
-  // NOLINTNEXTLINE(runtime/references)
-  int do_start_heap_prof(const nlohmann::json&, ProfileOptions& opts);
+  int do_start_heap_prof(const nlohmann::json&,
+                         ProfileOptions& opts,  // NOLINT(runtime/references)
+                         const SharedProfileCollector& collector);
 
-  // NOLINTNEXTLINE(runtime/references)
-  int do_start_heap_sampl(const nlohmann::json&, ProfileOptions& opts);
+  int do_start_heap_sampl(const nlohmann::json&,
+                          ProfileOptions& opts,  // NOLINT(runtime/references)
+                          const SharedProfileCollector& collector);
 
-  // NOLINTNEXTLINE(runtime/references)
-  int do_start_heap_snapshot(const nlohmann::json&, ProfileOptions& opts);
+  int do_start_heap_snapshot(const nlohmann::json&,
+                             // NOLINTNEXTLINE(runtime/references)
+                             ProfileOptions& opts,
+                             const SharedProfileCollector& collector);
 
   void do_got_prof(ProfileType type,
                    uint64_t thread_id,
@@ -680,6 +686,7 @@ class ZmqAgent {
   uv_cond_t stop_cond_;
   uv_mutex_t stop_lock_;
   std::atomic<bool> exiting_;
+  nsuv::ns_mutex profile_state_lock_;
 
   const std::string agent_id_;
   std::string app_name_;
