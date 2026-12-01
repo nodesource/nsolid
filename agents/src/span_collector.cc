@@ -29,6 +29,16 @@ SpanCollector::~SpanCollector() {
   span_msg_->close_and_delete();
 }
 
+void SpanCollector::Reset(SharedSpanCollector& collector) {
+  if (collector == nullptr) {
+    return;
+  }
+
+  // Unregister and wait for producer callbacks before releasing the loop owner.
+  collector->tracer_.reset();
+  collector.reset();
+}
+
 void SpanCollector::do_collect() {
   // Create the instance with a callback that enqueues spans and sends a message
   Tracer* tracer = Tracer::CreateInstance(
