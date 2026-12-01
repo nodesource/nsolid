@@ -779,7 +779,7 @@ int ZmqAgent::stop(bool profile_stopped) {
 void ZmqAgent::do_stop() {
   nsuv::ns_mutex::scoped_lock lock(profile_state_lock_);
   send_exit();
-  span_collector_.reset();
+  SpanCollector::Reset(span_collector_);
   profile_collector_->Close();
   profile_collector_.reset();
   http_client_.reset(nullptr);
@@ -1375,7 +1375,7 @@ int ZmqAgent::config(const json& config) {
       trace_flags_ = 0;
     }
 
-    span_collector_.reset();
+    SpanCollector::Reset(span_collector_);
     if (trace_flags_) {
       span_collector_ = std::make_shared<SpanCollector>(&loop_,
                                                         trace_flags_,

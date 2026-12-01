@@ -117,6 +117,8 @@ class OTLPAgent {
 
   uv_loop_t loop_;
   nsuv::ns_thread thread_;
+  nsuv::ns_mutex thread_lock_;
+  bool thread_started_ = false;
   nsuv::ns_async shutdown_;
 
   // For otlp thread start synchronization

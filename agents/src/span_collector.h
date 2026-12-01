@@ -30,6 +30,8 @@ class SpanCollector: public std::enable_shared_from_this<SpanCollector> {
                          uint64_t interval);
   ~SpanCollector();
 
+  static void Reset(SharedSpanCollector& collector);
+
   template <typename Cb, typename... Data>
   void Collect(Cb&& cb, Data&&... data) {
     // Store the callback and data

@@ -1735,7 +1735,7 @@ void EnvList::exit_handler_() {
   CHECK_NOT_NULL(envlist);
   // std::terminate() aborts once this returns.
   envlist->SetFatalExit(nullptr, "terminate called: an uncaught C++ exception");
-  envlist->DoExit(false);
+  envlist->DoExit(true);
 }
 
 // How long an abort waits for the exit hooks (the agents reporting the exit)
