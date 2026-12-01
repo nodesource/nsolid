@@ -361,6 +361,62 @@ tests.push({
   },
 });
 
+for (const upgrade of [false, true]) {
+  tests.push({
+    name: `should end aborted pipelined spans (upgrade: ${upgrade})`,
+    test: async (getEnv) => {
+      return new Promise((resolve) => {
+        const grpcServer = new GRPCServer();
+        grpcServer.start(mustSucceed(async (port) => {
+          const env = getEnv(port);
+          const opts = {
+            stdio: ['inherit', 'inherit', 'inherit', 'ipc'],
+            env,
+          };
+          const child = new TestClient([], opts);
+          await child.id();
+          const resourceSpans = [];
+          let done = false;
+          grpcServer.on('spans', mustCallAtLeast(async (spans) => {
+            if (done)
+              return;
+
+            mergeResourceSpans(spans, resourceSpans);
+            const ended = resourceSpans.flatMap((r) => r.scopeSpans)
+                                       .flatMap((s) => s.spans);
+            if (ended.length < (upgrade ? 4 : 3))
+              return;
+
+            done = true;
+            assert.strictEqual(ended.length, upgrade ? 4 : 3);
+            assert.strictEqual(new Set(ended.map((s) =>
+              JSON.stringify(s.spanId))).size, upgrade ? 4 : 3);
+            for (const span of ended) {
+              assert.strictEqual(span.kind, 'SPAN_KIND_SERVER');
+              assert.strictEqual(span.name, 'HTTP GET');
+              assert.ok(BigInt(span.endTimeUnixNano) > 0n);
+              assert.ok(!span.attributes.some((a) => a.key === 'http.status_code'));
+            }
+            const metrics = await child.metrics();
+            assert.strictEqual(metrics.httpServerAbortCount, 3);
+            assert.strictEqual(metrics.httpServerCount, 0);
+            assert.deepStrictEqual(await child.shutdown(0), {
+              code: 0,
+              signal: null,
+            });
+            grpcServer.close();
+            resolve();
+          }));
+
+          await child.enableTraces();
+          await child.trace(upgrade ? 'http-pipelined-upgrade-abort' :
+            'http-pipelined-abort');
+        }));
+      });
+    },
+  });
+}
+
 const testConfigs = [
   {
     getEnv: (port) => {

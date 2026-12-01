@@ -1,5 +1,6 @@
 'use strict';
 
+const { mustCall } = require('..');
 const http = require('node:http');
 const { parseArgs } = require('node:util');
 const { pathToFileURL } = require('node:url');
@@ -94,6 +95,37 @@ function execFetchTransaction() {
   });
 }
 
+function execHttpPipelinedAbortTransaction(upgrade = false) {
+  const { connect } = require('node:net');
+  let requests = 0;
+  const server = http.createServer((req, res) => {
+    res.on('close', mustCall());
+    // Abort only after every pipelined request has reached the server.
+    if (++requests === 3) {
+      res.end('queued');
+      if (!upgrade) {
+        client.destroy();
+        server.close();
+      }
+    }
+  });
+  if (upgrade) {
+    server.on('upgrade', (req, socket) => {
+      socket.once('end', () => socket.destroy());
+      client.destroy();
+      server.close();
+    });
+  }
+  let client;
+  server.listen(0, '127.0.0.1', () => {
+    client = connect(server.address().port, '127.0.0.1', () => {
+      client.write('GET / HTTP/1.1\r\nHost: localhost\r\n\r\n'.repeat(3) +
+                   (upgrade ? 'GET / HTTP/1.1\r\nHost: localhost\r\n' +
+                    'Connection: Upgrade\r\nUpgrade: test\r\n\r\n' : ''));
+    });
+  });
+}
+
 function execDnsTransaction() {
   const dns = require('node:dns');
   dns.lookup('example.org', () => {
@@ -151,6 +183,12 @@ function handleTrace(msg) {
         break;
       case 'http-upgrade':
         execHttpUpgradeTransaction();
+        break;
+      case 'http-pipelined-upgrade-abort':
+        execHttpPipelinedAbortTransaction(true);
+        break;
+      case 'http-pipelined-abort':
+        execHttpPipelinedAbortTransaction();
         break;
       case 'dns':
         execDnsTransaction();
