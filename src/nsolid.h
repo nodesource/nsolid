@@ -559,8 +559,9 @@ NODE_EXTERN int CustomCommand(SharedEnvInst envinst,
 
 /**
  * @brief Call the callback when the process begins shutting down. It will
- * indicate whether the process is being brought down normally or from a
- * signal.
+ * indicate whether the process is being brought down normally or from an
+ * unsafe path (a signal, native fatal error or std::terminate). On unsafe
+ * paths, synchronous profile stopping is skipped and profile_stopped is false.
  * @param cb hook function with the following signature:
  * `cb(bool on_signal, bool profile_stopped, ...Data)`
  * @param data variable number of arguments to be propagated to the callback.

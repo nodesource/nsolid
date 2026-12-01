@@ -884,6 +884,8 @@ EnvList::EnvList(): info_(nlohmann::json()) {
   uv_loop_init(&thread_loop_);
   er = process_callbacks_msg_.init(&thread_loop_, process_callbacks_, this);
   CHECK_EQ(er, 0);
+  er = flush_queues_msg_.init(&thread_loop_, flush_queues_, this);
+  CHECK_EQ(er, 0);
   er = log_written_msg_.init(&thread_loop_, log_written_cb_, this);
   CHECK_EQ(er, 0);
   er = removed_env_msg_.init(&thread_loop_, removed_env_cb_, this);
@@ -1701,7 +1703,6 @@ void EnvList::get_blocked_loop_body_(SharedEnvInst envinst_sp, void*) {
   envinst_sp->blocked_body_created_ = true;
 }
 
-
 void EnvList::DoExit(bool on_signal) {
   bool expected = false;
 
@@ -1723,12 +1724,24 @@ void EnvList::DoExit(bool on_signal) {
     profile_stopped = r1 == 0 || r2 == 0 || r3 == 0;
   }
 
+  if (!on_signal) {
+    if (utils::are_threads_equal(uv_thread_self(), thread())) {
+      flush_queues_(nullptr, this);
+    } else if (flush_queues_msg_.send() == 0) {
+      // Bound the wait if another callback prevents the loop from progressing.
+      // Completion lives in EnvList so a late callback outlives this wait.
+      uint64_t deadline = uv_hrtime() + 100 * 1000000;
+      while (!queues_flushed_ && uv_hrtime() < deadline) {
+        uv_sleep(1);
+      }
+    }
+  }
+
   at_exit_hook_list_.for_each([&on_signal,
                                &profile_stopped](const AtExitStor& stor) {
     stor.cb(on_signal, profile_stopped, stor.data.get());
   });
 }
-
 
 void EnvList::exit_handler_() {
   EnvList* envlist = EnvList::Inst();
@@ -1837,11 +1850,21 @@ void EnvList::setup_signal_handler(int signum) {
 }
 #endif
 
+void EnvList::flush_queues_(ns_async*, EnvList* envlist) {
+  envlist->span_item_q_.flush();
+  envlist->datapoints_q_.flush();
+  envlist->queues_flushed_ = true;
+}
 
 void EnvList::process_callbacks_(ns_async*, EnvList* envlist) {
   // Prevent process.exit() to force exit the process while the command queue
   // is being processed.
-  ns_mutex::scoped_lock cmd_lock(Inst()->command_lock_);
+  if (envlist->command_lock_.trylock() != 0) {
+    // Let the exit flush run while the exiting thread holds command_lock_.
+    CHECK_EQ(envlist->process_callbacks_msg_.send(), 0);
+    return;
+  }
+  auto unlock = OnScopeLeave([envlist] { envlist->command_lock_.unlock(); });
 
   uint64_t interval =
       envlist->metrics_window_interval_.load(std::memory_order_relaxed);
@@ -1927,6 +1950,7 @@ void EnvList::removed_env_cb_(ns_async*, EnvList* envlist) {
   }
   envlist->removed_env_msg_.close();
   envlist->process_callbacks_msg_.close();
+  envlist->flush_queues_msg_.close();
   envlist->log_written_msg_.close();
   envlist->blocked_loop_timer_.close();
   envlist->metrics_window_timer_.close();

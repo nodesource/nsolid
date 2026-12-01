@@ -83,6 +83,9 @@ class DispatchQueue {
   size_t Size();
 
  private:
+  friend class EnvList;
+  // Synchronously drain on the EnvList thread, without changing scheduling.
+  void flush();
   nsuv::ns_timer* timer_;
   void (*usr_init_cb_)(int, DispatchQueue*) = nullptr;
   TSQueue<DataType> queue_data_;
@@ -100,7 +103,7 @@ class DispatchQueue {
   static void run_queue_timer_(nsuv::ns_timer*);
   std::atomic<uint64_t> timeout_ = { 0 };
   std::atomic<size_t> max_ = { 0 };
-  dispatch_queue_cb dispatch_cb_ = nullptr;
+  std::atomic<dispatch_queue_cb> dispatch_cb_ = {nullptr};
   // Will only run from the EnvList thread.
   static void timer_init_cb_(void*);
   static void timer_start_cb_(void*);
@@ -686,6 +689,7 @@ class EnvList {
 
   static void get_blocked_loop_body_(SharedEnvInst envinst_sp, void*);
   static void process_callbacks_(nsuv::ns_async*, EnvList* envlist);
+  static void flush_queues_(nsuv::ns_async*, EnvList* envlist);
   static void log_written_cb_(nsuv::ns_async*, EnvList* envlist);
   static void removed_env_cb_(nsuv::ns_async*, EnvList* envlist);
   static void env_list_routine_(nsuv::ns_thread*, EnvList* envlist);
@@ -708,6 +712,8 @@ class EnvList {
   // The thread that EnvList is running on.
   uv_loop_t thread_loop_;
   nsuv::ns_async process_callbacks_msg_;
+  nsuv::ns_async flush_queues_msg_;
+  std::atomic<bool> queues_flushed_ = {false};
   nsuv::ns_async log_written_msg_;
   nsuv::ns_async removed_env_msg_;
   nsuv::ns_thread thread_;
@@ -903,12 +909,21 @@ bool DispatchQueue<DataType>::arm_follow_up() {
   return true;
 }
 
+template <typename DataType>
+void DispatchQueue<DataType>::flush() {
+  auto cb = dispatch_cb_.load();
+  if (cb == nullptr) {
+    return;
+  }
+  std::queue<DataType> q;
+  queue_data_.swap(q);
+  cb(std::move(q));
+}
+
 // Runs on the EnvList thread with scheduled_ set.
 template <typename DataType>
 void DispatchQueue<DataType>::process() {
-  std::queue<DataType> q;
-  queue_data_.swap(q);
-  dispatch_cb_(std::move(q));
+  flush();
   while (!arm_follow_up()) {
     scheduled_ = false;
     // An item that took the queue past max_ before scheduled_ was cleared
