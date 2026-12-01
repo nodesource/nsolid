@@ -9,6 +9,28 @@
 
 using node::nsolid::TSList;
 
+#ifdef __POSIX__
+TEST(ScopedExitSignalBlockTest, RestoreMaskAfterEarlyReturn) {
+  sigset_t original;
+  ASSERT_EQ(0, pthread_sigmask(SIG_SETMASK, nullptr, &original));
+  []() {
+    node::nsolid::ScopedExitSignalBlock outer;
+    { node::nsolid::ScopedExitSignalBlock inner; }
+    sigset_t blocked;
+    ASSERT_EQ(0, pthread_sigmask(SIG_SETMASK, nullptr, &blocked));
+    for (int signal : {SIGINT, SIGTERM, SIGHUP}) {
+      EXPECT_EQ(1, sigismember(&blocked, signal));
+    }
+    return;
+  }();
+  sigset_t restored;
+  ASSERT_EQ(0, pthread_sigmask(SIG_SETMASK, nullptr, &restored));
+  for (int signal : {SIGINT, SIGTERM, SIGHUP}) {
+    EXPECT_EQ(sigismember(&original, signal), sigismember(&restored, signal));
+  }
+}
+#endif
+
 TEST(TSListTest, ObjectIterator) {
   TSList<int> list;
   auto it1 = list.push_back(1);
