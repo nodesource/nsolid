@@ -1494,7 +1494,7 @@ void GrpcAgent::do_stop() {
   metrics_exporter_.reset();
   trace_exporter_.reset();
   ready_ = false;
-  span_collector_.reset();
+  SpanCollector::Reset(span_collector_);
   {
     nsuv::ns_mutex::scoped_lock lock(profile_state_lock_);
     profile_collector_->Close();
@@ -2505,7 +2505,7 @@ ErrorType GrpcAgent::do_start_heap_snapshot(const grpcagent::ProfileArgs&,
 }
 
 void GrpcAgent::update_tracer(uint32_t flags) {
-  span_collector_.reset();
+  SpanCollector::Reset(span_collector_);
   if (trace_flags_) {
     span_collector_ = std::make_shared<SpanCollector>(&loop_,
                                                       trace_flags_,

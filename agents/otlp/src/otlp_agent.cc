@@ -96,6 +96,7 @@ OTLPAgent::OTLPAgent(): ready_(false),
   ASSERT_EQ(0, uv_cond_init(&start_cond_));
   ASSERT_EQ(0, uv_mutex_init(&start_lock_));
   ASSERT_EQ(0, exit_lock_.init(true));
+  ASSERT_EQ(0, thread_lock_.init(true));
   is_running_ = true;
 
   for (size_t i = 0; i < GetRootCertsCount(); i++) {
@@ -117,11 +118,25 @@ OTLPAgent::~OTLPAgent() {
 
 
 int OTLPAgent::start() {
+  nsuv::ns_mutex::scoped_lock lock(thread_lock_);
+  if (EnvList::Inst()->exiting()) {
+    return UV_ECANCELED;
+  }
+
   int r = 0;
   if (ready_ == false) {
+    if (thread_started_) {
+      r = thread_.join();
+      if (r != 0) {
+        return r;
+      }
+      thread_started_ = false;
+    }
+
     uv_mutex_lock(&start_lock_);
     r = thread_.create(run_, this);
     if (r == 0) {
+      thread_started_ = true;
       while (ready_ == false) {
         uv_cond_wait(&start_cond_, &start_lock_);
       }
@@ -135,19 +150,25 @@ int OTLPAgent::start() {
 
 
 int OTLPAgent::stop() {
-  int r = 0;
-  if (ready_ == true) {
-    r = shutdown_.send();
-    if (r != 0) {
-      return r;
-    }
+  nsuv::ns_mutex::scoped_lock lock(thread_lock_);
+  if (!thread_started_) {
+    return 0;
+  }
 
-    r = thread_.join();
-    if (r != 0) {
-      return r;
+  {
+    nsuv::ns_rwlock::scoped_rdlock lock(exit_lock_);
+    if (ready_) {
+      int r = shutdown_.send();
+      if (r != 0) {
+        return r;
+      }
     }
   }
 
+  int r = thread_.join();
+  if (r == 0) {
+    thread_started_ = false;
+  }
   return r;
 }
 
@@ -269,13 +290,15 @@ int OTLPAgent::config(const nlohmann::json& config) {
 
 
 /*static*/ void OTLPAgent::config_msg_cb_(nsuv::ns_async*, OTLPAgent* agent) {
-  nsuv::ns_rwlock::scoped_rdlock lock(exit_lock_);
-  if (!is_running_) {
-    return;
+  {
+    nsuv::ns_rwlock::scoped_rdlock lock(exit_lock_);
+    if (!is_running_ || !agent->ready_) {
+      return;
+    }
   }
 
   json config_msg;
-  while (agent->config_msg_q_.dequeue(config_msg)) {
+  while (agent->ready_ && agent->config_msg_q_.dequeue(config_msg)) {
     agent->config(config_msg);
   }
 }
@@ -355,6 +378,15 @@ void OTLPAgent::do_start() {
 
   ready_ = true;
   if (!hooks_init_) {
+    // Stop exporting before function-local statics are destroyed.
+    ASSERT_EQ(0,
+              AtExitHook(
+                  +[](bool on_signal, bool, OTLPAgent* agent) {
+                    if (!on_signal) {
+                      ASSERT_EQ(0, agent->stop());
+                    }
+                  },
+                  this));
     ASSERT_EQ(0, OnConfigurationHook(config_agent_cb_, this));
     ASSERT_EQ(0, ThreadAddedHook(on_thread_add_, this));
     ASSERT_EQ(0, ThreadRemovedHook(on_thread_remove_, this));
@@ -368,14 +400,18 @@ void OTLPAgent::do_start() {
 
 void OTLPAgent::do_stop() {
   EnvList::Inst()->SetHistogramConsumerActive(false, true);
-  ready_ = false;
-  shutdown_.close();
-  env_msg_.close();
-  metrics_msg_.close();
-  metrics_timer_.close();
-  config_msg_.close();
+  {
+    nsuv::ns_rwlock::scoped_wrlock lock(exit_lock_);
+    ready_ = false;
+    shutdown_.close();
+    env_msg_.close();
+    metrics_msg_.close();
+    metrics_timer_.close();
+    config_msg_.close();
+  }
   metrics_exporter_.reset(nullptr);
-  span_collector_.reset();
+  SpanCollector::Reset(span_collector_);
+  otlp_exporter_.reset();
 }
 
 void OTLPAgent::got_spans(const SpanVector& spans) {
@@ -659,7 +695,7 @@ int OTLPAgent::setup_metrics_timer(uint64_t period) {
 
 void OTLPAgent::update_tracer(uint32_t flags) {
   Debug("Updating Tracer with flags: %u\n", flags);
-  span_collector_.reset();
+  SpanCollector::Reset(span_collector_);
   if (trace_flags_) {
     span_collector_ = std::make_shared<SpanCollector>(&loop_,
                                                       trace_flags_,
@@ -668,7 +704,7 @@ void OTLPAgent::update_tracer(uint32_t flags) {
     span_collector_->Collect(
         +[](const SpanVector& spans, OTLPAgent* agent) {
           nsuv::ns_rwlock::scoped_rdlock lock(exit_lock_);
-          if (!is_running_) {
+          if (!is_running_ || !agent->ready_) {
             return;
           }
 
