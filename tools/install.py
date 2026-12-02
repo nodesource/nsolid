@@ -8,7 +8,6 @@ import platform
 import shutil
 import sys
 import re
-import subprocess
 
 current_system = platform.system()
 
@@ -162,38 +161,6 @@ def nsolid_cli_files(options, action):
   else:
     assert(0) # unhandled action type
 
-def nsolid_strict_files(options, action):
-  target_path = 'lib/node_modules/ncm-ng/'
-
-  def safe_action(paths, destination):
-    try:
-      action(options, paths, destination)
-    except:
-      pass
-
-  for dirname, subdirs, basenames in os.walk('deps/ncm-ng', topdown=True):
-    subdirs[:] = filter('test'.__ne__, subdirs) # skip test suites
-    paths = [os.path.join(dirname, basename) for basename in basenames]
-    safe_action(paths, target_path + dirname[11:] + '/')
-
-  # create/remove symlink
-  link_path = abspath(options.install_path, 'bin/ncm-agent')
-  if action == uninstall:
-    action(options, [link_path], 'bin/ncm-agent')
-  elif action == install:
-    subprocess.check_call([abspath(options.install_path, 'lib/node_modules/ncm-ng/install.sh')])
-    try_symlink(options, '../lib/node_modules/ncm-ng/parallel/agent.js', link_path)
-  else:
-    assert(0) # unhandled action type
-
-  link_path = abspath(options.install_path, 'bin/nsolid-strict')
-  if action == uninstall:
-    action(options, [link_path], 'bin/nsolid-strict')
-  elif action == install:
-    try_symlink(options, '../lib/node_modules/ncm-ng/parallel/nsolid-strict.sh', link_path)
-  else:
-    assert(0) # unhandled action type
-
 def subdir_files(options, path, dest, action):
   source_path, _ = mkpaths(options, path, dest)
   ret = {}
@@ -276,7 +243,6 @@ def files(options, action):
     corepack_files(options, action)
 
   nsolid_cli_files(options, action)
-  nsolid_strict_files(options, action)
 
   headers(options, action)
 
