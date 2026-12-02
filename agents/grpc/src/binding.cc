@@ -154,6 +154,13 @@ static void DisableBackoffForTesting(const FunctionCallbackInfo<Value>& args) {
   GrpcAgent::DisableBackoffForTesting();
 }
 
+static void ArmProfileStartSignalForTesting(
+    const FunctionCallbackInfo<Value>& args) {
+  SharedGrpcAgent agent = GrpcAgent::Inst();
+  ASSERT_NOT_NULL(agent.get());
+  agent->ArmProfileStartSignalForTesting();
+}
+
 static void RegisterExternalReferences(ExternalReferenceRegistry* registry) {
   registry->Register(Snapshot);
   registry->Register(StartCPUProfile);
@@ -165,6 +172,7 @@ static void RegisterExternalReferences(ExternalReferenceRegistry* registry) {
   registry->Register(Start);
   registry->Register(StopForTesting);
   registry->Register(DisableBackoffForTesting);
+  registry->Register(ArmProfileStartSignalForTesting);
 }
 
 void InitGrpcAgent(Local<Object> exports,
@@ -186,6 +194,9 @@ void InitGrpcAgent(Local<Object> exports,
   NODE_SET_METHOD(exports, "stopForTesting", StopForTesting);
   NODE_SET_METHOD(
       exports, "disableBackoffForTesting", DisableBackoffForTesting);
+  NODE_SET_METHOD(exports,
+                  "armProfileStartSignalForTesting",
+                  ArmProfileStartSignalForTesting);
 }
 
 }  // namespace grpc
