@@ -1,6 +1,7 @@
 #include "grpc_agent.h"
 
 #include <charconv>
+#include <csignal>
 #include "../../otlp/src/otlp_common.h"
 #include "../../src/node_version.h"
 #include "../../src/root_certs.h"
@@ -764,16 +765,6 @@ int GrpcAgent::start_cpu_profile(const grpcagent::CommandRequest& req) {
 int GrpcAgent::start_cpu_profile_from_js(const grpcagent::CommandRequest& req) {
   ProfileOptions options = CPUProfileOptions();
   ErrorType ret = do_start_prof_init(req, ProfileType::kCpu, options);
-  if (ret == ErrorType::ESuccess) {
-    start_profiling_msg_q_.enqueue({
-      ret,
-      req.requestid(),
-      ProfileType::kCpu,
-      std::move(options)
-    });
-    ASSERT_EQ(0, start_profiling_msg_.send());
-  }
-
   return fill_error_stor(ret).code;
 }
 
@@ -791,16 +782,6 @@ int GrpcAgent::start_heap_profile_from_js(
       const grpcagent::CommandRequest& req) {
   ProfileOptions options = HeapProfileOptions();
   ErrorType ret = do_start_prof_init(req, ProfileType::kHeapProf, options);
-  if (ret == ErrorType::ESuccess) {
-    start_profiling_msg_q_.enqueue({
-      ret,
-      req.requestid(),
-      ProfileType::kHeapProf,
-      std::move(options)
-    });
-    ASSERT_EQ(0, start_profiling_msg_.send());
-  }
-
   return fill_error_stor(ret).code;
 }
 
@@ -818,16 +799,6 @@ int GrpcAgent::start_heap_sampling_from_js(
       const grpcagent::CommandRequest& req) {
   ProfileOptions options = HeapSamplingOptions();
   ErrorType ret = do_start_prof_init(req, ProfileType::kHeapSampl, options);
-  if (ret == ErrorType::ESuccess) {
-    start_profiling_msg_q_.enqueue({
-      ret,
-      req.requestid(),
-      ProfileType::kHeapSampl,
-      std::move(options)
-    });
-    ASSERT_EQ(0, start_profiling_msg_.send());
-  }
-
   return fill_error_stor(ret).code;
 }
 
@@ -845,16 +816,6 @@ int GrpcAgent::start_heap_snapshot_from_js(
       const grpcagent::CommandRequest& req) {
   ProfileOptions options = HeapSnapshotOptions();
   ErrorType ret = do_start_prof_init(req, ProfileType::kHeapSnapshot, options);
-  if (ret == ErrorType::ESuccess) {
-    start_profiling_msg_q_.enqueue({
-      ret,
-      req.requestid(),
-      ProfileType::kHeapSnapshot,
-      std::move(options)
-    });
-    ASSERT_EQ(0, start_profiling_msg_.send());
-  }
-
   return fill_error_stor(ret).code;
 }
 
@@ -1135,24 +1096,6 @@ void GrpcAgent::env_deletion_cb_(SharedEnvInst envinst,
   }
 }
 
-
-
-/*static*/void GrpcAgent::start_profiling_msg_cb(nsuv::ns_async*,
-                                                 WeakGrpcAgent agent_wp) {
-  SharedGrpcAgent agent = agent_wp.lock();
-  if (agent == nullptr) {
-    return;
-  }
-
-  StartProfStor stor;
-  while (agent->start_profiling_msg_q_.dequeue(stor)) {
-    agent->do_start_prof_end(stor.err,
-                             stor.req_id,
-                             stor.type,
-                             std::move(stor.options));
-  }
-}
-
 /*static*/void GrpcAgent::thr_metrics_cb_(SharedThreadMetrics metrics,
                                           WeakGrpcAgent agent_wp) {
   SharedGrpcAgent agent = agent_wp.lock();
@@ -1182,6 +1125,7 @@ void GrpcAgent::on_asset_stream_done(const ::grpc::Status&, AssetStor&& stor) {
 }
 
 void GrpcAgent::check_exit_on_profile() {
+  ScopedExitSignalBlock block_signals;
   if (exiting_ && pending_profiles() == false) {
     uv_mutex_lock(&stop_lock_);
     uv_cond_signal(&stop_cond_);
@@ -1421,10 +1365,6 @@ void GrpcAgent::do_start() {
 
   ASSERT_EQ(0, metrics_timer_.init(&loop_));
 
-  ASSERT_EQ(0, start_profiling_msg_.init(&loop_,
-                                         start_profiling_msg_cb,
-                                         weak_from_this()));
-
   blocked_loop_queue_ = AsyncTSQueue<BlockedLoopStor>::create(
     &loop_,
     +[](BlockedLoopStor&& stor, WeakGrpcAgent agent_wp) {
@@ -1446,6 +1386,7 @@ void GrpcAgent::do_start() {
       }
 
       agent->got_profile(std::move(stor));
+      agent->check_exit_on_profile();
     },
     weak_from_this());
 
@@ -1513,7 +1454,6 @@ void GrpcAgent::do_stop() {
   metrics_msg_.close();
   env_msg_.close();
   shutdown_.close();
-  start_profiling_msg_.close();
   EnvList::Inst()->GetContinuousProfiler()->UnregisterHook(
       cont_profile_hook_id_);
 }
@@ -1631,6 +1571,29 @@ void GrpcAgent::got_profile(const ProfileCollector::ProfileQStor& stor) {
   auto it = profile_state.pending_profiles_map.find(thread_id);
   ASSERT(it != profile_state.pending_profiles_map.end());
   ProfileStor& prof_stor = it->second;
+  // JS starts have no stream until their first result reaches this loop.
+  if (!prof_stor.registered) {
+    prof_stor.registered = true;
+    if (nsolid_service_stub_) {
+      prof_stor.stream = new AssetStream(nsolid_service_stub_.get(),
+                                         AssetStor{stor.type, thread_id},
+                                         weak_from_this(),
+                                         rpc_metadata(),
+                                         EXPORT_ASSET);
+    }
+  }
+
+  // An endpoint removed during capture cannot receive this profile. Keep the
+  // reservation until its last result, including an error without a final
+  // chunk.
+  if (prof_stor.stream == nullptr &&
+      (profileStreamComplete || stor.status < 0)) {
+    profile_state.pending_profiles_map.erase(it);
+    if (stor.type != kHeapSnapshot) {
+      profile_state.nr_profiles--;
+    }
+    return;
+  }
 
   Debug("got_profile. len: %ld, status: %d. thread_id: %ld. req_id: %s\n",
         stor.profile.length(),
@@ -1662,12 +1625,6 @@ void GrpcAgent::got_profile(const ProfileCollector::ProfileQStor& stor) {
   // if the profile is complete signal that
   if (profileStreamComplete) {
     prof_stor.done = true;
-    if (prof_stor.stream == nullptr) {
-      // The stream has been closed, so we can't send the profile
-      profile_state.pending_profiles_map.erase(it);
-      return;
-    }
-
     const uint64_t duration = (uv_hrtime() - start_timestamp) / 1e6;
     grpcagent::Asset asset;
     PopulateCommon(asset.mutable_common(),
@@ -2396,29 +2353,59 @@ ErrorType GrpcAgent::do_start_prof_init(
     return ErrorType::ESnapshotDisabled;
   }
 
-  nsuv::ns_mutex::scoped_lock lock(profile_state_lock_);
-  if (!ready_ || exiting_) {
-    return ErrorType::ENotAvailable;
+  SharedProfileCollector collector;
+  {
+    ScopedExitSignalBlock block_signals;
+    nsuv::ns_mutex::scoped_lock lock(profile_state_lock_);
+    if (!ready_ || exiting_ || !profile_collector_) {
+      return ErrorType::ENotAvailable;
+    }
+
+    ProfileState& profile_state = profile_state_[type];
+    ProfileStor stor{req.requestid(), nullptr, options};
+    if (!profile_state.pending_profiles_map.emplace(thread_id, std::move(stor))
+             .second) {
+      return ErrorType::EInProgressError;
+    }
+
+    // Count the reservation before a synchronous result can complete it.
+    if (type != kHeapSnapshot) {
+      profile_state.nr_profiles++;
+    }
+    collector = profile_collector_;
   }
 
-  ProfileState& profile_state = profile_state_[type];
-  ProfileStor stor{ req.requestid(),
-                    nullptr,
-                    options };
-  auto iter = profile_state.pending_profiles_map.emplace(thread_id,
-                                                         std::move(stor));
-  if (iter.second == false) {
-    return ErrorType::EInProgressError;
+  // Native starts take core profiler locks: never hold the lifecycle lock here.
+  if (profile_start_signal_for_testing_.exchange(false)) {
+    // A different thread must acquire the lifecycle lock to detect a masked
+    // start that still holds it while waiting for core profiler locks.
+    nsuv::ns_thread probe;
+    ASSERT_EQ(0,
+              probe.create(
+                  +[](nsuv::ns_thread*, GrpcAgent* agent) {
+                    ASSERT_EQ(0, agent->profile_state_lock_.trylock());
+                    agent->profile_state_lock_.unlock();
+                  },
+                  this));
+    ASSERT_EQ(0, probe.join());
+#ifdef __POSIX__
+    // raise targets this JS thread, without a probabilistic signal window.
+    ASSERT_EQ(0, std::raise(SIGTERM));
+#endif
   }
-
-  ErrorType error = (this->*start_profiling)(args, options);
+  ErrorType error = (this->*start_profiling)(args, options, collector);
   if (error != ErrorType::ESuccess) {
-    profile_state.pending_profiles_map.erase(iter.first);
+    ScopedExitSignalBlock block_signals;
+    {
+      nsuv::ns_mutex::scoped_lock lock(profile_state_lock_);
+      ProfileState& profile_state = profile_state_[type];
+      profile_state.pending_profiles_map.erase(thread_id);
+      if (type != kHeapSnapshot) {
+        profile_state.nr_profiles--;
+      }
+    }
+    check_exit_on_profile();
     return error;
-  }
-
-  if (type != kHeapSnapshot) {
-    profile_state.nr_profiles++;
   }
 
   return ErrorType::ESuccess;
@@ -2447,28 +2434,35 @@ ErrorType GrpcAgent::do_start_prof_end(ErrorType err,
   ProfileStor& prof_stor = it->second;
   ASSERT(prof_stor.stream == nullptr);
   prof_stor.stream = stream;
+  prof_stor.registered = true;
 
   return ErrorType::ESuccess;
 }
 
-ErrorType GrpcAgent::do_start_cpu_prof(const grpcagent::ProfileArgs&,
-                                       ProfileOptions& opts) {
+ErrorType GrpcAgent::do_start_cpu_prof(
+    const grpcagent::ProfileArgs&,
+    ProfileOptions& opts,
+    const SharedProfileCollector& collector) {
   CPUProfileOptions& options = std::get<CPUProfileOptions>(opts);
-  int ret = profile_collector_->StartCPUProfile(options);
+  int ret = collector->StartCPUProfile(options);
   return translate_error(ret);
 }
 
-ErrorType GrpcAgent::do_start_heap_prof(const grpcagent::ProfileArgs& args,
-                                        ProfileOptions& opts) {
+ErrorType GrpcAgent::do_start_heap_prof(
+    const grpcagent::ProfileArgs& args,
+    ProfileOptions& opts,
+    const SharedProfileCollector& collector) {
   HeapProfileOptions& options = std::get<HeapProfileOptions>(opts);
   options.track_allocations = args.heap_profile().track_allocations();
 
-  int ret = profile_collector_->StartHeapProfile(options);
+  int ret = collector->StartHeapProfile(options);
   return translate_error(ret);
 }
 
-ErrorType GrpcAgent::do_start_heap_sampl(const grpcagent::ProfileArgs& args,
-                                         ProfileOptions& opts) {
+ErrorType GrpcAgent::do_start_heap_sampl(
+    const grpcagent::ProfileArgs& args,
+    ProfileOptions& opts,
+    const SharedProfileCollector& collector) {
   HeapSamplingOptions& options = std::get<HeapSamplingOptions>(opts);
   const auto& heap_sampling = args.heap_sampling();
   options.sample_interval = heap_sampling.sample_interval();
@@ -2483,15 +2477,17 @@ ErrorType GrpcAgent::do_start_heap_sampl(const grpcagent::ProfileArgs& args,
 
   options.flags =
     static_cast<v8::HeapProfiler::SamplingFlags>(heap_sampling.flags());
-  int ret = profile_collector_->StartHeapSampling(options);
+  int ret = collector->StartHeapSampling(options);
   return translate_error(ret);
 }
 
-ErrorType GrpcAgent::do_start_heap_snapshot(const grpcagent::ProfileArgs&,
-                                            ProfileOptions& opts) {
+ErrorType GrpcAgent::do_start_heap_snapshot(
+    const grpcagent::ProfileArgs&,
+    ProfileOptions& opts,
+    const SharedProfileCollector& collector) {
   HeapSnapshotOptions& options = std::get<HeapSnapshotOptions>(opts);
 
-  int ret = profile_collector_->StartHeapSnapshot(options);
+  int ret = collector->StartHeapSnapshot(options);
   return translate_error(ret);
 }
 
