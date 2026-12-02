@@ -85,6 +85,10 @@ class GrpcAgent: public std::enable_shared_from_this<GrpcAgent>,
   // in seconds.
   static void DisableBackoffForTesting();
 
+  void ArmProfileStartSignalForTesting() {
+    profile_start_signal_for_testing_ = true;
+  }
+
   virtual void on_asset_stream_done(const ::grpc::Status&, AssetStor&& stor);
 
   virtual void on_command_received(grpcagent::CommandRequest&&);
@@ -135,11 +139,13 @@ class GrpcAgent: public std::enable_shared_from_this<GrpcAgent>,
     AssetStream* stream;
     ProfileOptions options;
     bool done = false;
+    bool registered = false;
   };
 
   using StartProfiling = ErrorType (GrpcAgent::*)(
-    const grpcagent::ProfileArgs&,
-    ProfileOptions& opts);  // NOLINT(runtime/references)
+      const grpcagent::ProfileArgs&,
+      ProfileOptions& opts,  // NOLINT(runtime/references)
+      const SharedProfileCollector& collector);
 
   using ProfileStorMap = std::map<uint64_t, ProfileStor>;
 
@@ -147,13 +153,6 @@ class GrpcAgent: public std::enable_shared_from_this<GrpcAgent>,
     ProfileStorMap pending_profiles_map;
     std::atomic<unsigned int> nr_profiles = 0;
     std::string last_main_profile;
-  };
-
-  struct StartProfStor {
-    ErrorType err;
-    std::string req_id;
-    ProfileType type;
-    ProfileOptions options;
   };
 
   struct SaaSInfo {
@@ -207,8 +206,6 @@ class GrpcAgent: public std::enable_shared_from_this<GrpcAgent>,
 
   static void span_msg_cb_(nsuv::ns_async*, WeakGrpcAgent);
 
-  static void start_profiling_msg_cb(nsuv::ns_async*, WeakGrpcAgent);
-
   static void thr_metrics_cb_(SharedThreadMetrics, WeakGrpcAgent);
 
   static void trace_hook_(Tracer*, const Tracer::SpanStor&, WeakGrpcAgent);
@@ -239,19 +236,23 @@ class GrpcAgent: public std::enable_shared_from_this<GrpcAgent>,
 
   ErrorType do_start_cpu_prof(
       const grpcagent::ProfileArgs&,
-      ProfileOptions& opts);  // NOLINT(runtime/references)
+      ProfileOptions& opts,  // NOLINT(runtime/references)
+      const SharedProfileCollector& collector);
 
   ErrorType do_start_heap_prof(
       const grpcagent::ProfileArgs& args,
-      ProfileOptions& opts);  // NOLINT(runtime/references)
+      ProfileOptions& opts,  // NOLINT(runtime/references)
+      const SharedProfileCollector& collector);
 
   ErrorType do_start_heap_sampl(
       const grpcagent::ProfileArgs& args,
-      ProfileOptions& opts);  // NOLINT(runtime/references)
+      ProfileOptions& opts,  // NOLINT(runtime/references)
+      const SharedProfileCollector& collector);
 
   ErrorType do_start_heap_snapshot(
       const grpcagent::ProfileArgs& args,
-      ProfileOptions& opts);  // NOLINT(runtime/references)
+      ProfileOptions& opts,  // NOLINT(runtime/references)
+      const SharedProfileCollector& collector);
 
   void got_asset_done_msg();
 
@@ -378,11 +379,10 @@ class GrpcAgent: public std::enable_shared_from_this<GrpcAgent>,
   // Profiling
   std::atomic<bool> cont_cpu_profile_enabled_;
   nsuv::ns_mutex profile_state_lock_;
+  std::atomic<bool> profile_start_signal_for_testing_{false};
   ProfileState profile_state_[ProfileType::kNumberOfProfileTypes];
   std::atomic<bool> profile_on_exit_;
   std::shared_ptr<ProfileCollector> profile_collector_;
-  nsuv::ns_async start_profiling_msg_;
-  TSQueue<StartProfStor> start_profiling_msg_q_;
 
   // Continuous Profiling
   uint64_t cont_profile_hook_id_ = 0;
