@@ -31,6 +31,9 @@ const traceModule = { exports: {} };
 const binding = internalBinding('nsolid_api');
 const testBinding = {
   ...binding,
+  // ID generation needs the native BindingData receiver.
+  getSpanId: binding.getSpanId.bind(binding),
+  getTraceId: binding.getTraceId.bind(binding),
   getWallTime() {
     wallReads++;
     return origin + monotonic + offset;
