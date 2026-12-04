@@ -904,9 +904,9 @@ EnvList::EnvList(): info_(nlohmann::json()) {
   CHECK_EQ(er, 0);
   er = exit_lock_.init(true);
   CHECK_EQ(er, 0);
+  continuous_profiler_ = std::make_shared<ContinuousProfiler>(&thread_loop_);
   er = thread_.create(env_list_routine_, this);
   CHECK_EQ(er, 0);
-  continuous_profiler_ = std::make_shared<ContinuousProfiler>(&thread_loop_);
 }
 
 
@@ -1946,6 +1946,7 @@ void EnvList::log_written_cb_(ns_async*, EnvList* envlist) {
 // notification that it'll be their last.
 void EnvList::removed_env_cb_(ns_async*, EnvList* envlist) {
   if (envlist->continuous_profiler_) {
+    envlist->continuous_profiler_->Close();
     envlist->continuous_profiler_.reset();
   }
   envlist->removed_env_msg_.close();
