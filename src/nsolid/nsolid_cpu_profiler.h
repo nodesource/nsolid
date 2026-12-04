@@ -19,7 +19,7 @@ namespace nsolid {
 
 struct CpuProfilerStor {
  public:
-  explicit CpuProfilerStor(uint64_t thread_id,
+  explicit CpuProfilerStor(SharedEnvInst envinst,
                            uint64_t timeout,
                            const std::string& title,
                            void* data,
@@ -30,11 +30,13 @@ struct CpuProfilerStor {
 
  private:
   friend class NSolidCpuProfiler;
-  uint64_t thread_id_;
+  SharedEnvInst envinst_;
   uint64_t timeout_;
   std::string title_;
   v8::CpuProfiler* profiler_;
   v8::CpuProfile* profile_;
+  bool stopped_ = false;
+  bool completed_ = false;
   CpuProfiler::cpu_profiler_proxy_sig proxy_;
   internal::user_data data_;
 };
@@ -56,20 +58,18 @@ class NSolidCpuProfiler {
  private:
   static std::atomic<bool> is_running;
 
-  static void cleanup_profile_(SharedEnvInst envinst);
+  static void cleanup_profile_(SharedEnvInst envinst, std::string title);
 
-  static inline void cpuprofile_failed_(uint64_t thread_id);
-
-  static inline void serialize_cpuprofile_(v8::CpuProfile* Profile,
-                                           uint64_t thread_id);
+  static inline void serialize_cpuprofile_(uint64_t thread_id,
+                                           std::string title);
 
   static void stream_cb_(std::string profileChunk, uint64_t* tid);
 
-  static void stop_cb_cpuprofiler_(SharedEnvInst envinst);
+  static void stop_cb_cpuprofiler_(SharedEnvInst envinst, std::string title);
 
-  static void stop_cpuprofiler_(uint64_t thread_id);
+  static void stop_cpuprofiler_(uint64_t thread_id, std::string title);
 
-  static void run_cpuprofiler_(SharedEnvInst envinst);
+  static void run_cpuprofiler_(SharedEnvInst envinst, std::string title);
 
   // It fixes an strange windows compiler bug where, in order to use the
   // cpu_profiler_map_, the copy ctor for std::pair<_kT, _T> is needed, which
@@ -81,6 +81,7 @@ class NSolidCpuProfiler {
   // If it is not, could mean the profiler was already stopped, or there is not
   // actual profiling running, or a an error ocurred.
   std::map<uint64_t, CpuProfilerStor> cpu_profiler_map_;
+  // Always acquire the target EnvInst::Scope before this mutex.
   nsuv::ns_mutex blocked_cpu_profilers_;
 
   NSolidCpuProfiler();
