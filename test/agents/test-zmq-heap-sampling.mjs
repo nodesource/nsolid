@@ -24,7 +24,8 @@ function checkProfileData(requestId, options, agentId, data, complete, onExit = 
   assert.strictEqual(data.agentId, agentId);
   assert.strictEqual(data.command, 'heap_sampling');
   if (!onExit) {
-    assert.ok(data.duration >= options.duration);
+    // Allow for libuv's cached timer clock and whole-millisecond rounding.
+    assert.ok(data.duration >= options.duration - 2);
   }
   assert.strictEqual(data.complete, complete);
   assert.strictEqual(data.threadId, options.threadId);

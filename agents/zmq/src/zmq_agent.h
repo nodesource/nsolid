@@ -288,6 +288,8 @@ class ZmqCommandHandle : public ZmqHandle {
 };
 
 class ZmqDataHandle : public ZmqHandle {
+  friend class ZmqProfileRegistrationTestPeer;
+
  public:
   NSOLID_DELETE_UNUSED_CONSTRUCTORS(ZmqDataHandle)
 
@@ -350,6 +352,8 @@ class ZmqBulkHandle : public ZmqHandle {
 //   console, dynamically change the configuration of the agent/runtime, etc.
 
 class ZmqAgent {
+  friend class ZmqProfileRegistrationTestPeer;
+
  public:
   enum Status {
 #define X(type, str)                                                          \
@@ -373,6 +377,9 @@ class ZmqAgent {
   };
 
   static ZmqAgent* Inst();
+
+  // Tests only: defer the JS start response while results are delivered.
+  static void DeferProfileRegistrationForTesting();
 
   int setup_metrics_timer(uint64_t period);
 
@@ -454,6 +461,8 @@ class ZmqAgent {
     std::string req_id;
     uint64_t timestamp;
     ProfileOptions options;
+    bool counted = false;
+    bool acknowledged = false;
   };
 
   using StartProfiling = int (ZmqAgent::*)(const nlohmann::json&,
@@ -564,6 +573,7 @@ class ZmqAgent {
 
   int do_start_prof_init(
       const nlohmann::json& message,
+      const std::string& req_id,
       ProfileType type,
       ProfileOptions& options);  // NOLINT(runtime/references)
 

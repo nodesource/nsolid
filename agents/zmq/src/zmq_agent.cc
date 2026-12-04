@@ -15,6 +15,8 @@
 namespace node {
 namespace nsolid {
 
+static std::atomic<bool> defer_profile_registration_for_testing = false;
+
 using std::chrono::system_clock;
 using std::chrono::time_point;
 using nlohmann::json;
@@ -977,13 +979,19 @@ void ZmqAgent::update_state_msg_cb(nsuv::ns_async*, ZmqAgent* agent) {
   agent->update_state();
 }
 
-void ZmqAgent::start_profiling_msg_cb(nsuv::ns_async*, ZmqAgent* agent) {
+void ZmqAgent::DeferProfileRegistrationForTesting() {
+  defer_profile_registration_for_testing = true;
+}
+
+void ZmqAgent::start_profiling_msg_cb(nsuv::ns_async* handle, ZmqAgent* agent) {
+  if (handle != nullptr && defer_profile_registration_for_testing) {
+    return;
+  }
+
   StartProfStor stor;
   while (agent->start_profiling_msg_q_.dequeue(stor)) {
-    agent->do_start_prof_end(stor.err,
-                             stor.req_id,
-                             stor.type,
-                             std::move(stor.options));
+    agent->do_start_prof_end(
+        stor.err, stor.req_id, stor.type, std::move(stor.options));
   }
 }
 
@@ -2110,26 +2118,45 @@ void ZmqAgent::do_got_prof(ProfileType type,
   const char* cmd = ProfileTypeStr[type];
   const char* stop_cmd = ProfileTypeStopStr[type];
   bool profileStreamComplete = profile.length() == 0;
-  ProfileState& profile_state = profile_state_[type];
-  // get and remove associated data from pending_profiles_map
-  auto it = profile_state.pending_profiles_map.find(thread_id);
-  if (exiting_ && it == profile_state.pending_profiles_map.end()) {
-    // A start racing with stop may finish after its registration was rejected.
-    return;
-  }
-  ASSERT(it != profile_state.pending_profiles_map.end());
-  ProfileStor prof_stor = it->second;
-  if (profileStreamComplete) {
-    profile_state.pending_profiles_map.erase(it);
-    if (type != kHeapSnapshot) {
-      profile_state.nr_profiles--;
+  ProfileStor prof_stor;
+  bool acknowledge = false;
+  {
+    ScopedExitSignalBlock block_signals;
+    nsuv::ns_mutex::scoped_lock lock(profile_state_lock_);
+    ProfileState& profile_state = profile_state_[type];
+    auto it = profile_state.pending_profiles_map.find(thread_id);
+    if (exiting_ && it == profile_state.pending_profiles_map.end()) {
+      // A start racing with stop may finish after its reservation was removed.
+      return;
+    }
+    ASSERT(it != profile_state.pending_profiles_map.end());
+    prof_stor = it->second;
+    if (!exiting_ && !it->second.acknowledged) {
+      it->second.acknowledged = true;
+      acknowledge = true;
+    }
+    if (profileStreamComplete) {
+      profile_state.pending_profiles_map.erase(it);
+      if (prof_stor.counted) {
+        profile_state.nr_profiles--;
+      }
     }
   }
 
   if (type != kHeapSnapshot && thread_id == 0 &&
       (profile_on_exit_ || EnvList::Inst()->exiting())) {
     // Store the req_id of the main thread profile
-    profile_state.last_main_profile = prof_stor.req_id;
+    profile_state_[type].last_main_profile = prof_stor.req_id;
+  }
+
+  // Notify shutdown even if the backend cannot send the terminal response.
+  if (type != kHeapSnapshot) {
+    check_exit_on_profile();
+  }
+
+  // Results may beat the queued start notification to the agent loop.
+  if (acknowledge) {
+    send_command_message(cmd, prof_stor.req_id.c_str(), nullptr);
   }
 
   // get start_ts and metadata from pending_profiles_map
@@ -2152,30 +2179,26 @@ void ZmqAgent::do_got_prof(ProfileType type,
 
   // send profile chunks thru the bulk channel
   if (bulk_handle_) {
-    uv_update_time(&loop_);
     // Access the metadata field from the options variant
     json metadata;
     std::visit([&metadata](auto&& option) { metadata = option.metadata; },
                prof_stor.options);
-    const json envelope = {{"agentId", agent_id_},
-                           {"app", app_name_},
-                           {"requestId", prof_stor.req_id},
-                           {"command", cmd},
-                           {"duration", uv_now(&loop_) - prof_stor.timestamp},
-                           {"metadata", std::move(metadata)},
-                           {"complete", profileStreamComplete},
-                           {"threadId", thread_id},
-                           {"version", version_}};
+    const json envelope = {
+        {"agentId", agent_id_},
+        {"app", app_name_},
+        {"requestId", prof_stor.req_id},
+        {"command", cmd},
+        {"duration", uv_hrtime() / 1000000 - prof_stor.timestamp},
+        {"metadata", std::move(metadata)},
+        {"complete", profileStreamComplete},
+        {"threadId", thread_id},
+        {"version", version_}};
     bulk_handle_->send(envelope.dump(), profile);
-  }
-
-  // Don't continue with the exit procedure until all profiles have finished.
-  if (type != kHeapSnapshot) {
-    check_exit_on_profile();
   }
 }
 
 int ZmqAgent::do_start_prof_init(const nlohmann::json& message,
+                                 const std::string& req_id,
                                  ProfileType type,
                                  ProfileOptions& options) {
   // Config changes must take effect before the agent's config queue is drained.
@@ -2269,7 +2292,39 @@ int ZmqAgent::do_start_prof_init(const nlohmann::json& message,
     return UV_EINVAL;
   }
 
-  return (this->*start_profiling)(args, options, collector);
+  {
+    ScopedExitSignalBlock block_signals;
+    nsuv::ns_mutex::scoped_lock lock(profile_state_lock_);
+    if (exiting_ || !data_handle_) {
+      return UV_ENOTCONN;
+    }
+    auto& profiles = profile_state_[type].pending_profiles_map;
+    auto iter = profiles.emplace(
+        thread_id, ProfileStor{req_id, uv_hrtime() / 1000000, options});
+    if (!iter.second) {
+      return UV_EEXIST;
+    }
+  }
+
+  // Core startup can wait on other threads; keep the lifecycle lock released.
+  int err = (this->*start_profiling)(args, options, collector);
+  ScopedExitSignalBlock block_signals;
+  nsuv::ns_mutex::scoped_lock lock(profile_state_lock_);
+  ProfileState& state = profile_state_[type];
+  auto pending = state.pending_profiles_map.find(thread_id);
+  const bool reserved = pending != state.pending_profiles_map.end() &&
+                        pending->second.req_id == req_id;
+  if (err != 0 || exiting_) {
+    if (reserved) {
+      state.pending_profiles_map.erase(pending);
+    }
+    return err != 0 ? err : UV_ENOTCONN;
+  }
+
+  if (reserved) {
+    pending->second.options = options;
+  }
+  return 0;
 }
 
 int ZmqAgent::do_start_prof_end(int err,
@@ -2285,17 +2340,28 @@ int ZmqAgent::do_start_prof_end(int err,
     return send_error_response(req_id, cmd, err);
   }
 
-  uint64_t thread_id =
-    std::visit([](auto&& opt) { return opt.thread_id; }, options);
-  ProfileState& profile_state = profile_state_[type];
-  ProfileStor stor{ req_id, uv_now(&loop_), std::move(options) };
-  auto iter = profile_state.pending_profiles_map.emplace(thread_id,
-                                                         std::move(stor));
-  ASSERT_NE(iter.second, false);
-  if (type != kHeapSnapshot) {
-    profile_state.nr_profiles++;
+  {
+    ScopedExitSignalBlock block_signals;
+    nsuv::ns_mutex::scoped_lock lock(profile_state_lock_);
+    if (exiting_) {
+      return UV_ENOTCONN;
+    }
+    uint64_t thread_id =
+        std::visit([](auto& opt) { return opt.thread_id; }, options);
+    ProfileState& state = profile_state_[type];
+    auto it = state.pending_profiles_map.find(thread_id);
+    if (it == state.pending_profiles_map.end() || it->second.req_id != req_id) {
+      return 0;
+    }
+    if (type != kHeapSnapshot && !it->second.counted) {
+      it->second.counted = true;
+      state.nr_profiles++;
+    }
+    if (it->second.acknowledged) return 0;
+    it->second.acknowledged = true;
   }
 
+  // A failed acknowledgement must not remove state for an active collector.
   return send_command_message(cmd, req_id.c_str(), nullptr);
 }
 
@@ -2376,7 +2442,7 @@ int ZmqAgent::do_start_heap_snapshot(const nlohmann::json&,
 int ZmqAgent::start_profiling(const json& message,
                               const std::string& req_id) {
   ProfileOptions options = CPUProfileOptions();
-  int ret = do_start_prof_init(message, ProfileType::kCpu, options);
+  int ret = do_start_prof_init(message, req_id, ProfileType::kCpu, options);
   return do_start_prof_end(ret, req_id, ProfileType::kCpu, std::move(options));
 }
 
@@ -2385,20 +2451,17 @@ int ZmqAgent::start_profiling_from_js(const nlohmann::json& message) {
     return UV_ENOTCONN;
   }
 
+  const std::string req_id = utils::generate_unique_id();
   ProfileOptions options = CPUProfileOptions();
-  int ret = do_start_prof_init(message, ProfileType::kCpu, options);
+  int ret = do_start_prof_init(message, req_id, ProfileType::kCpu, options);
   ScopedExitSignalBlock block_signals;
   nsuv::ns_mutex::scoped_lock lock(profile_state_lock_);
   if (exiting_) {
     return UV_ENOTCONN;
   }
 
-  start_profiling_msg_q_.enqueue({
-    ret,
-    utils::generate_unique_id(),
-    ProfileType::kCpu,
-    std::move(options)
-  });
+  start_profiling_msg_q_.enqueue(
+      {ret, req_id, ProfileType::kCpu, std::move(options)});
   ASSERT_EQ(0, start_profiling_msg_.send());
   return ret;
 }
@@ -2406,11 +2469,10 @@ int ZmqAgent::start_profiling_from_js(const nlohmann::json& message) {
 int ZmqAgent::start_heap_profiling(const json& message,
                                    const std::string& req_id) {
   ProfileOptions options = HeapProfileOptions();
-  int ret = do_start_prof_init(message, ProfileType::kHeapProf, options);
-  return do_start_prof_end(ret,
-                           req_id,
-                           ProfileType::kHeapProf,
-                           std::move(options));
+  int ret =
+      do_start_prof_init(message, req_id, ProfileType::kHeapProf, options);
+  return do_start_prof_end(
+      ret, req_id, ProfileType::kHeapProf, std::move(options));
 }
 
 int ZmqAgent::start_heap_profiling_from_js(const nlohmann::json& message) {
@@ -2418,20 +2480,18 @@ int ZmqAgent::start_heap_profiling_from_js(const nlohmann::json& message) {
     return UV_ENOTCONN;
   }
 
+  const std::string req_id = utils::generate_unique_id();
   ProfileOptions options = HeapProfileOptions();
-  int ret = do_start_prof_init(message, ProfileType::kHeapProf, options);
+  int ret =
+      do_start_prof_init(message, req_id, ProfileType::kHeapProf, options);
   ScopedExitSignalBlock block_signals;
   nsuv::ns_mutex::scoped_lock lock(profile_state_lock_);
   if (exiting_) {
     return UV_ENOTCONN;
   }
 
-  start_profiling_msg_q_.enqueue({
-    ret,
-    utils::generate_unique_id(),
-    ProfileType::kHeapProf,
-    std::move(options)
-  });
+  start_profiling_msg_q_.enqueue(
+      {ret, req_id, ProfileType::kHeapProf, std::move(options)});
   ASSERT_EQ(0, start_profiling_msg_.send());
   return ret;
 }
@@ -2439,11 +2499,10 @@ int ZmqAgent::start_heap_profiling_from_js(const nlohmann::json& message) {
 int ZmqAgent::start_heap_sampling(const json& message,
                                   const std::string& req_id) {
   ProfileOptions options = HeapSamplingOptions();
-  int ret = do_start_prof_init(message, ProfileType::kHeapSampl, options);
-  return do_start_prof_end(ret,
-                           req_id,
-                           ProfileType::kHeapSampl,
-                           std::move(options));
+  int ret =
+      do_start_prof_init(message, req_id, ProfileType::kHeapSampl, options);
+  return do_start_prof_end(
+      ret, req_id, ProfileType::kHeapSampl, std::move(options));
 }
 
 int ZmqAgent::start_heap_sampling_from_js(const nlohmann::json& message) {
@@ -2451,20 +2510,18 @@ int ZmqAgent::start_heap_sampling_from_js(const nlohmann::json& message) {
     return UV_ENOTCONN;
   }
 
+  const std::string req_id = utils::generate_unique_id();
   ProfileOptions options = HeapSamplingOptions();
-  int ret = do_start_prof_init(message, ProfileType::kHeapSampl, options);
+  int ret =
+      do_start_prof_init(message, req_id, ProfileType::kHeapSampl, options);
   ScopedExitSignalBlock block_signals;
   nsuv::ns_mutex::scoped_lock lock(profile_state_lock_);
   if (exiting_) {
     return UV_ENOTCONN;
   }
 
-  start_profiling_msg_q_.enqueue({
-    ret,
-    utils::generate_unique_id(),
-    ProfileType::kHeapSampl,
-    std::move(options)
-  });
+  start_profiling_msg_q_.enqueue(
+      {ret, req_id, ProfileType::kHeapSampl, std::move(options)});
   ASSERT_EQ(0, start_profiling_msg_.send());
   return ret;
 }
@@ -2472,11 +2529,10 @@ int ZmqAgent::start_heap_sampling_from_js(const nlohmann::json& message) {
 int ZmqAgent::start_heap_snapshot(const json& message,
                                   const std::string& req_id) {
   ProfileOptions options = HeapSnapshotOptions();
-  int ret = do_start_prof_init(message, ProfileType::kHeapSnapshot, options);
-  return do_start_prof_end(ret,
-                           req_id,
-                           ProfileType::kHeapSnapshot,
-                           std::move(options));
+  int ret =
+      do_start_prof_init(message, req_id, ProfileType::kHeapSnapshot, options);
+  return do_start_prof_end(
+      ret, req_id, ProfileType::kHeapSnapshot, std::move(options));
 }
 
 int ZmqAgent::start_heap_snapshot_from_js(const nlohmann::json& message) {
@@ -2484,20 +2540,18 @@ int ZmqAgent::start_heap_snapshot_from_js(const nlohmann::json& message) {
     return UV_ENOTCONN;
   }
 
+  const std::string req_id = utils::generate_unique_id();
   ProfileOptions options = HeapSnapshotOptions();
-  int ret = do_start_prof_init(message, ProfileType::kHeapSnapshot, options);
+  int ret =
+      do_start_prof_init(message, req_id, ProfileType::kHeapSnapshot, options);
   ScopedExitSignalBlock block_signals;
   nsuv::ns_mutex::scoped_lock lock(profile_state_lock_);
   if (exiting_) {
     return UV_ENOTCONN;
   }
 
-  start_profiling_msg_q_.enqueue({
-    ret,
-    utils::generate_unique_id(),
-    ProfileType::kHeapSnapshot,
-    std::move(options)
-  });
+  start_profiling_msg_q_.enqueue(
+      {ret, req_id, ProfileType::kHeapSnapshot, std::move(options)});
   ASSERT_EQ(0, start_profiling_msg_.send());
   return ret;
 }
