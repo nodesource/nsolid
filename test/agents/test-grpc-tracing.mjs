@@ -399,7 +399,7 @@ for (const upgrade of [false, true]) {
             }
             const metrics = await child.metrics();
             assert.strictEqual(metrics.httpServerAbortCount, 3);
-            assert.strictEqual(metrics.httpServerCount, 0);
+            assert.strictEqual(Object.hasOwn(metrics, 'httpServerCount'), false);
             await child.shutdown(0);
             grpcServer.close();
             resolve();
