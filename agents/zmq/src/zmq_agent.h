@@ -288,6 +288,8 @@ class ZmqCommandHandle : public ZmqHandle {
 };
 
 class ZmqDataHandle : public ZmqHandle {
+  friend class ZmqAgentTest;
+
  public:
   NSOLID_DELETE_UNUSED_CONSTRUCTORS(ZmqDataHandle)
 
@@ -350,6 +352,8 @@ class ZmqBulkHandle : public ZmqHandle {
 //   console, dynamically change the configuration of the agent/runtime, etc.
 
 class ZmqAgent {
+  friend class ZmqAgentTest;
+
  public:
   enum Status {
 #define X(type, str)                                                          \
@@ -454,6 +458,8 @@ class ZmqAgent {
     std::string req_id;
     uint64_t timestamp;
     ProfileOptions options;
+    bool start_response_sent = false;
+    bool counted = false;
   };
 
   using StartProfiling = int (ZmqAgent::*)(const nlohmann::json&,
@@ -472,7 +478,7 @@ class ZmqAgent {
     int err;
     std::string req_id;
     ProfileType type;
-    ProfileOptions options;
+    uint64_t thread_id;
   };
 
   ZmqAgent();
@@ -564,13 +570,14 @@ class ZmqAgent {
 
   int do_start_prof_init(
       const nlohmann::json& message,
+      const std::string& req_id,
       ProfileType type,
       ProfileOptions& options);  // NOLINT(runtime/references)
 
   int do_start_prof_end(int err,
                         const std::string& req_id,
                         ProfileType type,
-                        ProfileOptions&& options);
+                        uint64_t thread_id);
 
   int do_start_cpu_prof(const nlohmann::json&,
                         ProfileOptions& opts,  // NOLINT(runtime/references)
