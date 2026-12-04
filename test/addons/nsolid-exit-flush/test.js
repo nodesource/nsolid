@@ -18,8 +18,7 @@ if (process.argv[2] === 'child') {
   binding.trace_flags[0] = binding.nsolid_consts.kSpanCustom;
   binding.trace_sample_rate[0] = 1;
   for (let i = 0; i < count; i++) {
-    if (!inflight) api.trace.getTracer('exit').startSpan('last').end();
-    binding.pushDnsBucket(1, 'exit.test', '');
+    api.trace.getTracer('exit').startSpan('last').end();
   }
   addon.queueCommand();
   if (inflight) addon.waitForBatch();

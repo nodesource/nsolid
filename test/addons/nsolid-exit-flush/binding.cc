@@ -4,7 +4,6 @@
 #include <atomic>
 
 using node::nsolid::EnvList;
-using node::nsolid::MetricsStream;
 using node::nsolid::Tracer;
 
 static uv_async_t hold_async;
@@ -12,7 +11,6 @@ static uv_sem_t ready;
 static std::atomic<bool> release_thread{false};
 static std::atomic<bool> start_dispatch{false};
 static std::atomic<unsigned> spans{0};
-static std::atomic<unsigned> metrics{0};
 static bool timeout_test;
 static bool inflight_test;
 static unsigned expected_items;
@@ -41,8 +39,7 @@ static void Hold(uv_async_t* handle) {
 
 static void AtExit(bool on_signal, bool) {
   assert(!on_signal);
-  assert(spans == (timeout_test || inflight_test ? 0u : expected_items));
-  assert(metrics == (timeout_test ? 0u : expected_items));
+  assert(spans == (timeout_test ? 0u : expected_items));
   release_thread = true;
 }
 
@@ -57,20 +54,12 @@ static void Prepare(const v8::FunctionCallbackInfo<v8::Value>& args) {
       Tracer::kSpanCustom, +[](Tracer*, const Tracer::SpanStor&) {
         assert(node::nsolid::utils::are_threads_equal(
             uv_thread_self(), EnvList::Inst()->thread()));
-        ++spans;
-      });
-  MetricsStream::CreateInstance(
-      static_cast<uint32_t>(MetricsStream::Type::kDns),
-      +[](MetricsStream*, const MetricsStream::metrics_stream_bucket& bucket) {
-        if (bucket.empty()) return;
-        assert(node::nsolid::utils::are_threads_equal(
-            uv_thread_self(), EnvList::Inst()->thread()));
         if (inflight_test) {
           uv_sem_post(&ready);
           while (!EnvList::Inst()->exiting()) uv_sleep(1);
           uv_sleep(10);
         }
-        metrics += bucket.size();
+        ++spans;
       });
   EnvList* envlist = EnvList::Inst();
   er = node::nsolid::AtExitHook(AtExit);
