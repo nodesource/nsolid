@@ -200,7 +200,7 @@ int OTLPAgent::config(const nlohmann::json& config) {
 
   if (utils::find_any_fields_in_diff(diff, { "/app" })) {
     auto it = config_.find("app");
-    if (it != config_.end()) {
+    if (it != config_.end() && it->is_string()) {
       std::string app_name = it->get<std::string>();
       ResourceAttributes attrs = {
         { kServiceName, app_name },
@@ -314,19 +314,18 @@ int OTLPAgent::config(const nlohmann::json& config) {
   while (agent->env_msg_q_.dequeue(tup)) {
     SharedEnvInst envinst = std::get<0>(tup);
     // Export queued reports before removing their previous metrics state.
-    if (!std::get<1>(tup)) agent->got_thr_metrics();
+    if (!std::get<1>(tup)) {
+      agent->got_thr_metrics();
+      agent->env_metrics_map_.erase(GetThreadId(envinst));
+      continue;
+    }
     EnvInst::Scope scp(envinst);
     if (scp.Success()) {
-      bool creation = std::get<1>(tup);
-      if (creation) {
-        auto pair = agent->env_metrics_map_.emplace(
+      auto pair = agent->env_metrics_map_.emplace(
           std::piecewise_construct,
           std::forward_as_tuple(GetThreadId(envinst)),
           std::forward_as_tuple(envinst));
-        ASSERT(pair.second);
-      } else {
-        agent->env_metrics_map_.erase(GetThreadId(envinst));
-      }
+      ASSERT(pair.second);
     }
   }
 }
@@ -597,8 +596,11 @@ void OTLPAgent::config_otlp_agent(const json& config) {
     const nlohmann::json otlp = it == config.end() ? json::object() : *it;
     config_endpoint(type, otlp);
   } else {
-    Debug("No otlp agent configuration. Stopping the agent\n");
-    do_stop();
+    // Keep the configuration loop alive for a queued enable.
+    Debug("No otlp agent configuration. Exporters disabled\n");
+    SpanCollector::Reset(span_collector_);
+    otlp_exporter_.reset();
+    metrics_exporter_.reset();
   }
 }
 
