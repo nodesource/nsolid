@@ -45,6 +45,9 @@ class ContinuousProfiler :
   // Initialize the profiler
   void Initialize();
 
+  // Close on the owning loop before releasing its reference.
+  void Close();
+
   // Enable/disable profiling (disabled by default)
   void Disable();
   void Enable(uint64_t interval_ms = kDefaultContCpuProfileIntervalMs);
@@ -75,6 +78,8 @@ class ContinuousProfiler :
   ~ContinuousProfiler();
 
  private:
+  friend class ContinuousProfilerTest;
+
   // Prevent copying, assignment, and move
   ContinuousProfiler(const ContinuousProfiler&) = delete;
   ContinuousProfiler& operator=(const ContinuousProfiler&) = delete;
@@ -82,7 +87,7 @@ class ContinuousProfiler :
   ContinuousProfiler& operator=(ContinuousProfiler&&) = delete;
 
   inline bool should_start() const {
-    return !callbacks_.empty() && enabled_;
+    return !closed_ && !callbacks_.empty() && enabled_;
   }
 
   // Thread hooks
@@ -90,6 +95,9 @@ class ContinuousProfiler :
                                     WeakContinuousProfiler wp);
   static void thread_removed_callback(SharedEnvInst envinst,
                                       WeakContinuousProfiler wp);
+
+  void schedule_update();  // Requires callback_mutex_.
+  static void update_cb(nsuv::ns_async* update, WeakContinuousProfiler wp);
 
   static void prepare_cb(nsuv::ns_prepare* prepare, WeakContinuousProfiler wp);
 
@@ -125,7 +133,9 @@ class ContinuousProfiler :
   std::unordered_set<uint64_t> currently_profiling_threads_;
   std::unordered_set<uint64_t> pending_threads_;
 
-  nsuv::ns_prepare* prepare_;
+  nsuv::ns_prepare* prepare_ = nullptr;
+  nsuv::ns_async* update_ = nullptr;
+  bool closed_ = false;
 
   // Callback management
   nsuv::ns_mutex callback_mutex_;
