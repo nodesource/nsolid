@@ -39,14 +39,14 @@ checkTracesOnExit(addon, [{
 setupNSolid({ lookup: false }, common.mustCall(() => {
   // Off-heap, like the scratch buffer in lib/internal/otel/trace.js.
   const ids = new Uint32Array(new ArrayBuffer(32));
-  function pushStart([high, low], [parentHigh, parentLow]) {
-    ids.set([high, low, ...traceWords, parentHigh, parentLow]);
-    const monotonic = performance.now();
-    binding.pushSpanStart(ids, performance.timeOrigin + monotonic, monotonic);
+  function pushStart(start, monotonic) {
+    binding.pushSpanStart(ids, start, monotonic);
   }
 
   function span(name, id, parent) {
-    pushStart(id, parent);
+    ids.set([...id, ...traceWords, ...parent]);
+    const monotonic = performance.now();
+    pushStart(performance.timeOrigin + monotonic, monotonic);
     binding.pushSpanDataUint64(id[0], id[1], c.kSpanType, addon.kSpanCustom);
     binding.pushSpanDataString(id[0], id[1], c.kSpanName, name);
   }
