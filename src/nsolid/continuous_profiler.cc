@@ -5,21 +5,25 @@
 namespace node {
 namespace nsolid {
 
-ContinuousProfiler::ContinuousProfiler(uv_loop_t* loop):
-    loop_(loop),
-    enabled_(false),
-    prepare_(new nsuv::ns_prepare()),
-    next_callback_id_(1) {
+ContinuousProfiler::ContinuousProfiler(uv_loop_t* loop)
+    : loop_(loop), enabled_(false), next_callback_id_(1) {
   ASSERT_EQ(0, thread_mutex_.init(true));
   ASSERT_EQ(0, callback_mutex_.init(true));
-  ASSERT_EQ(0, prepare_->init(loop_));
 }
 
 ContinuousProfiler::~ContinuousProfiler() {
-  prepare_->close_and_delete();
+  Close();
 }
 
 void ContinuousProfiler::Initialize() {
+  {
+    nsuv::ns_mutex::scoped_lock lock(callback_mutex_);
+    prepare_ = new nsuv::ns_prepare();
+    ASSERT_EQ(0, prepare_->init(loop_));
+    update_ = new nsuv::ns_async();
+    ASSERT_EQ(0, update_->init(loop_, update_cb, weak_from_this()));
+  }
+
   // Create the profile collector
   profile_collector_ = std::make_shared<ProfileCollector>(
     loop_,
@@ -46,25 +50,62 @@ void ContinuousProfiler::Initialize() {
   // Initialize thread hooks
   ASSERT_EQ(0, ThreadAddedHook(thread_added_callback, weak_from_this()));
   ASSERT_EQ(0, ThreadRemovedHook(thread_removed_callback, weak_from_this()));
+  nsuv::ns_mutex::scoped_lock lock(callback_mutex_);
+  schedule_update();
+}
+
+void ContinuousProfiler::Close() {
+  nsuv::ns_mutex::scoped_lock lock(callback_mutex_);
+  closed_ = true;
+  enabled_ = false;
+  if (update_ != nullptr) {
+    update_->close_and_delete();
+    update_ = nullptr;
+  }
+  if (prepare_ != nullptr) {
+    prepare_->close_and_delete();
+    prepare_ = nullptr;
+  }
+  if (profile_collector_ != nullptr) {
+    profile_collector_->Close();
+    profile_collector_.reset();
+  }
+}
+
+void ContinuousProfiler::schedule_update() {
+  // Serialize notification with owning-loop closure.
+  if (update_ != nullptr) {
+    ASSERT_EQ(0, update_->send());
+  }
+}
+
+/*static*/
+void ContinuousProfiler::update_cb(nsuv::ns_async*, WeakContinuousProfiler wp) {
+  if (auto sp = wp.lock()) {
+    if (sp->IsEnabled()) {
+      sp->start_cpu_profiling();
+    } else {
+      ASSERT_EQ(0, sp->prepare_->stop());
+      nsuv::ns_mutex::scoped_lock lock(sp->thread_mutex_);
+      sp->pending_threads_.clear();
+    }
+  }
 }
 
 void ContinuousProfiler::Disable() {
   nsuv::ns_mutex::scoped_lock lock(callback_mutex_);
   enabled_ = false;
+  schedule_update();
 }
 
 void ContinuousProfiler::Enable(uint64_t interval_ms) {
-  bool start = false;
+  nsuv::ns_mutex::scoped_lock lock(callback_mutex_);
+  if (closed_) {
+    return;
+  }
   interval_ = interval_ms > 0 ? interval_ms : kDefaultContCpuProfileIntervalMs;
-  {
-    nsuv::ns_mutex::scoped_lock lock(callback_mutex_);
-    enabled_ = true;
-    start = should_start();
-  }
-
-  if (start) {
-    start_cpu_profiling();
-  }
+  enabled_ = true;
+  schedule_update();
 }
 
 bool ContinuousProfiler::IsEnabled() {
@@ -78,21 +119,20 @@ uint64_t ContinuousProfiler::register_hook_impl(ProfileHookCallback callback) {
   }
 
   uint64_t id;
-  bool start = false;
   {
     // Store the callback
     nsuv::ns_mutex::scoped_lock lock(callback_mutex_);
+
+    if (closed_) {
+      return 0;
+    }
 
     // Generate a unique ID for this callback inside the critical section
     id = next_callback_id_++;
     callbacks_[id] = std::move(callback);
 
     // Start profiling if enabled
-    start = should_start();
-  }
-
-  if (start) {
-    start_cpu_profiling();
+    schedule_update();
   }
 
   return id;
@@ -101,7 +141,9 @@ uint64_t ContinuousProfiler::register_hook_impl(ProfileHookCallback callback) {
 bool ContinuousProfiler::UnregisterHook(uint64_t hook_id) {
   nsuv::ns_mutex::scoped_lock lock(callback_mutex_);
   // Erase the callback and return whether it was found
-  return callbacks_.erase(hook_id) > 0;
+  bool removed = callbacks_.erase(hook_id) > 0;
+  schedule_update();
+  return removed;
 }
 
 /*static*/
@@ -129,6 +171,13 @@ void ContinuousProfiler::prepare_cb(nsuv::ns_prepare*,
 }
 
 void ContinuousProfiler::on_prepare() {
+  if (!IsEnabled()) {
+    ASSERT_EQ(0, prepare_->stop());
+    nsuv::ns_mutex::scoped_lock lock(thread_mutex_);
+    pending_threads_.clear();
+    return;
+  }
+
   std::unordered_set<uint64_t> pending_threads;
   {
     nsuv::ns_mutex::scoped_lock lock(thread_mutex_);
@@ -136,11 +185,7 @@ void ContinuousProfiler::on_prepare() {
   }
 
   for (auto thread_id : pending_threads) {
-    int result = start_cpu_profiling_for_thread(thread_id);
-    if (result == 0) {
-      nsuv::ns_mutex::scoped_lock lock(thread_mutex_);
-      pending_threads_.erase(thread_id);
-    }
+    start_cpu_profiling_for_thread(thread_id);
   }
 
   {
@@ -158,9 +203,9 @@ void ContinuousProfiler::on_thread_added(SharedEnvInst envinst) {
     thread_ids_.insert(thread_id);
   }
 
-  // If profiling is enabled, start profiling for this thread immediately
-  if (IsEnabled()) {
-    start_cpu_profiling_for_thread(thread_id);
+  nsuv::ns_mutex::scoped_lock lock(callback_mutex_);
+  if (should_start()) {
+    schedule_update();
   }
 }
 
@@ -214,6 +259,10 @@ void ContinuousProfiler::start_cpu_profiling() {
 }
 
 int ContinuousProfiler::start_cpu_profiling_for_thread(uint64_t thread_id) {
+  if (!IsEnabled()) {
+    return UV_ECANCELED;
+  }
+
   // Create CPU profile options
   CPUProfileOptions options;
   options.thread_id = thread_id;
@@ -224,13 +273,21 @@ int ContinuousProfiler::start_cpu_profiling_for_thread(uint64_t thread_id) {
   // Start CPU profiling for this thread
   int result = profile_collector_->StartCPUProfile(options);
 
+  nsuv::ns_mutex::scoped_lock lock(thread_mutex_);
+  // The thread may have exited while the profile was starting.
+  if (thread_ids_.find(thread_id) == thread_ids_.end()) {
+    return result;
+  }
+
   // If profiling started successfully, add to the currently profiling set
   if (result == 0) {
-    nsuv::ns_mutex::scoped_lock lock(thread_mutex_);
     currently_profiling_threads_.insert(thread_id);
+    pending_threads_.erase(thread_id);
+    if (pending_threads_.empty()) {
+      ASSERT_EQ(0, prepare_->stop());
+    }
   } else {
     // add thread_id to pending_threads
-    nsuv::ns_mutex::scoped_lock lock(thread_mutex_);
     pending_threads_.insert(thread_id);
     if (pending_threads_.size() == 1) {
       ASSERT_EQ(0, prepare_->start(prepare_cb, weak_from_this()));
