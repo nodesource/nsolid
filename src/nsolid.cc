@@ -175,7 +175,9 @@ std::string ProcessMetrics::toJSON() {
   metrics_string += "{";
 #define V(Type, CName, JSName, MType, Unit)                                    \
   metrics_string += "\"" #JSName "\":";                                        \
-  metrics_string += nlohmann::json(stor_.CName).dump();                        \
+  metrics_string +=                                                            \
+      nlohmann::json(stor_.CName)                                              \
+          .dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);     \
   metrics_string += ",";
   NSOLID_PROCESS_METRICS_STRINGS(V)
 #undef V
