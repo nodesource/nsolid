@@ -99,7 +99,7 @@
           '<(ABSEIL_ROOT)/absl/flags/internal/usage.cc',
           '<(ABSEIL_ROOT)/absl/hash/internal/city.cc',
           '<(ABSEIL_ROOT)/absl/hash/internal/hash.cc',
-          '<(ABSEIL_ROOT)/absl/hash/internal/low_level_hash.cc',
+          '<(ABSEIL_ROOT)/absl/log/log_entry.cc',
           '<(ABSEIL_ROOT)/absl/log/internal/check_op.cc',
           '<(ABSEIL_ROOT)/absl/log/internal/conditions.cc',
           '<(ABSEIL_ROOT)/absl/log/internal/fnmatch.cc',
