@@ -1,4 +1,4 @@
-// Flags: --expose-internals --async-context-frame
+// Flags: --expose-internals --experimental-async-context-frame
 'use strict';
 
 const common = require('../../common');
