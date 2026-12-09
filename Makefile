@@ -1002,7 +1002,7 @@ ifndef DISTTYPE
 DISTTYPE=release
 endif
 ifeq ($(DISTTYPE),release)
-FULLVERSION=v$(shell $(PYTHON) tools/getnodeversion.py --full)
+FULLVERSION=$(VERSION)
 else # ifeq ($(DISTTYPE),release)
 ifeq ($(DISTTYPE),custom)
 ifndef CUSTOMTAG
