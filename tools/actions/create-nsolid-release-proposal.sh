@@ -65,6 +65,7 @@ NODE_TAG="${NODE_TAG:-$(latest_node_tag)}"
 NODE_VERSION="${NODE_TAG#v}"
 RELEASE_DATE="${RELEASE_DATE:-$(date -u +%F)}"
 CONFLICT_REPORT="nsolid-release-conflicts.md"
+MAX_REPORTED_CONFLICTS="${MAX_REPORTED_CONFLICTS:-500}"
 
 node -e '
   const [nodeLine, nodeTag] = process.argv.slice(1);
@@ -81,7 +82,12 @@ comment_issue() {
   fi
 }
 
+# Lists only the conflicted paths: the full `git status` of an upstream merge
+# runs to thousands of lines and would exceed GitHub's 65536-character comment
+# limit, so the issue comment would never be posted.
 write_conflict_report() {
+  conflicted_files="$1"
+  total="$(printf '%s\n' "$conflicted_files" | wc -l | tr -d ' ')"
   {
     echo "## Release proposal merge conflict"
     echo
@@ -91,14 +97,20 @@ write_conflict_report() {
     echo
     echo "The merge could not be completed automatically. No release PR was opened."
     echo
-    echo "### Conflicted files"
+    echo "### Conflicted files ($total)"
     echo
-    git diff --name-only --diff-filter=U | sed 's/^/- `/' | sed 's/$/`/'
+    printf '%s\n' "$conflicted_files" | head -n "$MAX_REPORTED_CONFLICTS" | sed 's/^/- `/; s/$/`/'
+    if [ "$total" -gt "$MAX_REPORTED_CONFLICTS" ]; then
+      echo "- ...and $((total - MAX_REPORTED_CONFLICTS)) more"
+    fi
     echo
-    echo "### Git status"
+    echo "### Reproduce locally"
     echo
-    echo '```text'
-    git status --short
+    echo '```sh'
+    echo "git fetch origin $BASE_BRANCH"
+    echo "git fetch https://github.com/nodejs/node.git refs/tags/$NODE_TAG:refs/tags/$NODE_TAG"
+    echo "git switch -c $RELEASE_BRANCH origin/$BASE_BRANCH"
+    echo "git merge $NODE_TAG"
     echo '```'
   } > "$CONFLICT_REPORT"
 }
@@ -110,8 +122,12 @@ git fetch --no-tags origin "$BASE_BRANCH"
 git remote add nodejs https://github.com/nodejs/node.git 2>/dev/null || true
 git fetch --no-tags nodejs "refs/tags/${NODE_TAG}:refs/tags/${NODE_TAG}"
 
+git fetch --no-tags origin "+refs/tags/node-v${NODE_LINE}.*:refs/tags/node-v${NODE_LINE}.*"
+
 git switch --detach "origin/$BASE_BRANCH"
 NSOLID_VERSION="$(python3 tools/getnsolidversion.py)"
+# The changelog lists the commits since this tag.
+PREVIOUS_RELEASE_TAG="$(git describe --tags --abbrev=0 --match "node-v${NODE_LINE}.*-nsolid-v*" HEAD 2>/dev/null || true)"
 RELEASE_BRANCH="node-${NODE_TAG}-nsolid-v${NSOLID_VERSION}-release"
 
 git fetch --no-tags origin "+refs/heads/${RELEASE_BRANCH}:refs/remotes/origin/${RELEASE_BRANCH}" 2>/dev/null || true
@@ -141,8 +157,18 @@ fi
 
 git switch -c "$RELEASE_BRANCH"
 
+if git merge-base --is-ancestor "$NODE_TAG" HEAD; then
+  echo "::error::$NODE_TAG is already merged into $BASE_BRANCH; nothing to release"
+  exit 1
+fi
+
 if ! git merge "$NODE_TAG" --no-edit; then
-  write_conflict_report
+  CONFLICTED_FILES="$(git diff --name-only --diff-filter=U)"
+  if [ -z "$CONFLICTED_FILES" ]; then
+    echo "::error::git merge of $NODE_TAG into $BASE_BRANCH failed without conflicts; see the log above"
+    exit 1
+  fi
+  write_conflict_report "$CONFLICTED_FILES"
   comment_issue "$CONFLICT_REPORT"
   echo "::error::Merge conflict while merging $NODE_TAG into $BASE_BRANCH"
   exit 2
@@ -163,36 +189,19 @@ node -e '
 '
 
 CODENAME="$(awk '/#define NODE_VERSION_LTS_CODENAME / { gsub(/"/, "", $3); print $3; exit }' src/node_version.h)"
-MERGE_SHA="$(git rev-parse --short=10 HEAD)"
-MERGE_SUBJECT="$(git log -1 --format=%s)"
-MERGE_AUTHOR="$(git log -1 --format=%an)"
+if [ -n "$CODENAME" ]; then
+  RELEASE_HEADING="${RELEASE_DATE}, Version ${NODE_VERSION}-nsolid-v${NSOLID_VERSION} '${CODENAME}'"
+else
+  RELEASE_HEADING="${RELEASE_DATE}, Version ${NODE_VERSION}-nsolid-v${NSOLID_VERSION}"
+fi
 
-node -e '
-  const fs = require("node:fs");
-  const [
-    changelogPath,
-    releaseDate,
-    nodeVersion,
-    nsolidVersion,
-    codename,
-    mergeSha,
-    mergeSubject,
-    mergeAuthor,
-  ] = process.argv.slice(1);
-  const text = fs.readFileSync(changelogPath, "utf8");
-  const displayCodename = codename ? " \x27" + codename + "\x27" : "";
-  const entry = `## ${releaseDate}, Version ${nodeVersion}-nsolid-v${nsolidVersion}${displayCodename}
-
-### Commits
-
-* \\[[\`${mergeSha}\`](https://github.com/nodesource/nsolid/commit/${mergeSha})] - ${mergeSubject} (${mergeAuthor})
-
-`;
-  fs.writeFileSync(changelogPath, entry + text);
-' "$CHANGELOG_PATH" "$RELEASE_DATE" "$NODE_VERSION" "$NSOLID_VERSION" "$CODENAME" "$MERGE_SHA" "$MERGE_SUBJECT" "$MERGE_AUTHOR"
+if [ -z "$PREVIOUS_RELEASE_TAG" ]; then
+  echo "::warning::No previous N|Solid release tag found for v${NODE_LINE}; the changelog lists only the merge commit"
+fi
+node tools/actions/nsolid-release-changelog.mjs "$CHANGELOG_PATH" "$RELEASE_HEADING" $PREVIOUS_RELEASE_TAG
 
 git add src/node_version.h "$CHANGELOG_PATH"
-git commit -m "${RELEASE_DATE}, Version ${NODE_VERSION}-nsolid-v${NSOLID_VERSION} '${CODENAME}'"
+git commit -m "$RELEASE_HEADING"
 
 git push origin "$RELEASE_BRANCH"
 
@@ -207,7 +216,7 @@ PR_URL="$(gh pr create \
   --repo "$GITHUB_REPOSITORY" \
   --base "$BASE_BRANCH" \
   --head "$RELEASE_BRANCH" \
-  --title "${RELEASE_DATE}, Version ${NODE_VERSION}-nsolid-v${NSOLID_VERSION} '${CODENAME}'" \
+  --title "$RELEASE_HEADING" \
   --body-file "$PR_BODY" \
   --draft)"
 

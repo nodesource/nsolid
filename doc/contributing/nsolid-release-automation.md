@@ -25,13 +25,16 @@ The automation has two workflows:
   * creates `node-vX.Y.Z-nsolid-vA.B.C-release`;
   * merges the upstream Node.js tag;
   * sets `NSOLID_VERSION_IS_RELEASE` to `1`;
-  * prepends the N|Solid changelog entry;
+  * adds the N|Solid changelog section below the file header, listing the
+    upstream merge and every commit on the base branch since the previous
+    `node-v<line>.*-nsolid-v*` tag;
   * pushes the release branch;
   * opens a draft release PR.
 
-If the Node.js tag merge conflicts, the workflow stops, comments on the
-tracking issue when one exists, and uploads `nsolid-release-conflicts.md` as an
-artifact.
+If the Node.js tag merge conflicts, the workflow stops, comments the list of
+conflicted files on the tracking issue when one exists, and uploads
+`nsolid-release-conflicts.md` as an artifact. If `git merge` fails for any
+other reason, the workflow fails without a conflict report; check the job log.
 
 The automation does not create a release tag. Release tags should still be
 created by the releaser after the proposal is reviewed.
