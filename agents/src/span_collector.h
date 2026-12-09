@@ -30,6 +30,7 @@ class SpanCollector: public std::enable_shared_from_this<SpanCollector> {
                          uint64_t interval);
   ~SpanCollector();
 
+  // NOLINTNEXTLINE(runtime/references)
   static void Reset(SharedSpanCollector& collector);
 
   template <typename Cb, typename... Data>
