@@ -907,7 +907,10 @@ void TLSWrap::ClearOut() {
   char out[kClearOutChunkSize];
   int read;
   for (;;) {
-    read = SSL_read(ssl_.get(), out, sizeof(out));
+    {
+      SSLLibraryCallScope ssl_library_call_scope(this);
+      read = SSL_read(ssl_.get(), out, sizeof(out));
+    }
     Debug(this, "Read %d bytes of cleartext output", read);
 
     if (read <= 0)
@@ -915,6 +918,11 @@ void TLSWrap::ClearOut() {
 
     char* current = out;
     while (read > 0) {
+      if (IsClosing()) {
+        Debug(this, "Returning from TLS read loop, stream is closing");
+        return;
+      }
+
       int avail = read;
 
       uv_buf_t buf = EmitAlloc(avail);
@@ -1029,7 +1037,11 @@ void TLSWrap::ClearIn() {
   MarkPopErrorOnReturn mark_pop_error_on_return;
 
   NodeBIO::FromBIO(enc_out_)->set_allocate_tls_hint(bs->ByteLength());
-  int written = SSL_write(ssl_.get(), bs->Data(), bs->ByteLength());
+  int written;
+  {
+    SSLLibraryCallScope ssl_library_call_scope(this);
+    written = SSL_write(ssl_.get(), bs->Data(), bs->ByteLength());
+  }
   Debug(this, "Writing %zu bytes, written = %d", bs->ByteLength(), written);
   CHECK(written == -1 || written == static_cast<int>(bs->ByteLength()));
 
@@ -1082,7 +1094,8 @@ bool TLSWrap::IsAlive() {
 }
 
 bool TLSWrap::IsClosing() {
-  return underlying_stream()->IsClosing();
+  StreamBase* stream = underlying_stream();
+  return stream == nullptr || stream->IsClosing();
 }
 
 int TLSWrap::ReadStart() {
@@ -1130,6 +1143,34 @@ int TLSWrap::DoWrite(WriteWrap* w,
       nonempty_i = i;
       nonempty_count += 1;
     }
+  }
+
+  // If we got here from a call inside the OpenSSL/BoringSSL stack, we need to
+  // defer reentrant write calls:
+  if (in_ssl_library_call()) {
+    Debug(this, "Deferring write issued from the SSL library's stack");
+    CHECK(!current_write_);
+    current_write_.reset(w->GetAsyncWrap());
+
+    if (length > 0) {
+      CHECK(!pending_cleartext_input_ ||
+            pending_cleartext_input_->ByteLength() == 0);
+      std::unique_ptr<BackingStore> bs;
+      {
+        NoArrayBufferZeroFillScope no_zero_fill_scope(env()->isolate_data());
+        bs = ArrayBuffer::NewBackingStore(env()->isolate(), length);
+      }
+      size_t offset = 0;
+      for (i = 0; i < count; i++) {
+        memcpy(
+            static_cast<char*>(bs->Data()) + offset, bufs[i].base, bufs[i].len);
+        offset += bufs[i].len;
+      }
+      pending_cleartext_input_ = std::move(bs);
+    }
+
+    ScheduleDeferredCycle();
+    return 0;
   }
 
   // We want to trigger a Write() on the underlying stream to drive the stream
@@ -1201,12 +1242,18 @@ int TLSWrap::DoWrite(WriteWrap* w,
     }
 
     NodeBIO::FromBIO(enc_out_)->set_allocate_tls_hint(length);
-    written = SSL_write(ssl_.get(), bs->Data(), length);
+    {
+      SSLLibraryCallScope ssl_library_call_scope(this);
+      written = SSL_write(ssl_.get(), bs->Data(), length);
+    }
   } else {
     // Only one buffer: try to write directly, only store if it fails
     uv_buf_t* buf = &bufs[nonempty_i];
     NodeBIO::FromBIO(enc_out_)->set_allocate_tls_hint(buf->len);
-    written = SSL_write(ssl_.get(), buf->base, buf->len);
+    {
+      SSLLibraryCallScope ssl_library_call_scope(this);
+      written = SSL_write(ssl_.get(), buf->base, buf->len);
+    }
 
     if (written == -1) {
       NoArrayBufferZeroFillScope no_zero_fill_scope(env()->isolate_data());
@@ -1304,14 +1351,55 @@ ShutdownWrap* TLSWrap::CreateShutdownWrap(Local<Object> req_wrap_object) {
 
 int TLSWrap::DoShutdown(ShutdownWrap* req_wrap) {
   Debug(this, "DoShutdown()");
+
+  // We must not call SSL_shutdown from inside the TLS library stack, so
+  // defer if required:
+  if (in_ssl_library_call()) {
+    Debug(this, "Deferring shutdown issued from the SSL library's stack");
+    CHECK(!pending_shutdown_);
+    pending_shutdown_.reset(req_wrap->GetAsyncWrap());
+    shutdown_ = true;
+    ScheduleDeferredCycle();
+    return 0;
+  }
+
   MarkPopErrorOnReturn mark_pop_error_on_return;
 
-  if (ssl_ && SSL_shutdown(ssl_.get()) == 0)
-    SSL_shutdown(ssl_.get());
+  if (ssl_) {
+    SSLLibraryCallScope ssl_library_call_scope(this);
+    if (SSL_shutdown(ssl_.get()) == 0) SSL_shutdown(ssl_.get());
+  }
 
   shutdown_ = true;
   EncOut();
   return underlying_stream()->DoShutdown(req_wrap);
+}
+
+void TLSWrap::ScheduleDeferredCycle() {
+  if (deferred_cycle_scheduled_) return;
+  deferred_cycle_scheduled_ = true;
+
+  BaseObjectPtr<TLSWrap> strong_ref{this};
+  env()->SetImmediate([this, strong_ref](Environment* env) {
+    deferred_cycle_scheduled_ = false;
+    if (ssl_) Cycle();
+  });
+}
+
+void TLSWrap::FlushPendingShutdown() {
+  if (!pending_shutdown_ || !ssl_) return;
+
+  const bool can_send_close_notify =
+      SSL_is_init_finished(ssl_.get()) && !is_awaiting_new_session();
+  if (!can_send_close_notify) {
+    Debug(this, "Holding deferred shutdown, cannot send close_notify yet");
+    return;
+  }
+
+  BaseObjectPtr<AsyncWrap> pending = std::move(pending_shutdown_);
+  ShutdownWrap* req_wrap = ShutdownWrap::FromObject(pending);
+  int err = DoShutdown(req_wrap);
+  if (err != 0) req_wrap->Done(err);
 }
 
 void TLSWrap::SetVerifyMode(const FunctionCallbackInfo<Value>& args) {
@@ -1419,6 +1507,13 @@ void TLSWrap::Destroy() {
   // And destroy
   InvokeQueued(UV_ECANCELED, "Canceled because of SSL destruction");
 
+  // A shutdown held back off the SSL library's stack will never be replayed
+  // now, so complete it here rather than leaving the stream waiting on it.
+  if (pending_shutdown_) {
+    BaseObjectPtr<AsyncWrap> pending = std::move(pending_shutdown_);
+    ShutdownWrap::FromObject(pending)->Done(UV_ECANCELED);
+  }
+
   env()->isolate()->AdjustAmountOfExternalAllocatedMemory(-kExternalSize);
   ssl_.reset();
 
@@ -1429,6 +1524,10 @@ void TLSWrap::Destroy() {
     underlying_stream()->RemoveStreamListener(this);
 
   sc_.reset();
+#ifndef OPENSSL_IS_BORINGSSL
+  trust_context_.reset();
+  verify_store_ = nullptr;
+#endif
 }
 
 void TLSWrap::EnableCertCb(const FunctionCallbackInfo<Value>& args) {
@@ -1520,10 +1619,12 @@ bool TLSWrap::PinServerName(std::string_view servername) {
 }
 
 bool TLSWrap::BindSessionsToServerName(std::string_view servername) {
-  // If we have no session id context and we need to verify peers, we reject
-  // all resumption since we can't do so securely.
+  // If we have no session id context and we need to authenticate peers (with
+  // client certificates or a PSK callback), we reject all resumption since we
+  // can't do so securely.
   if (sc_->session_id_context().empty()) {
-    if (SSL_get_verify_mode(ssl_.get()) & SSL_VERIFY_PEER) {
+    if ((SSL_get_verify_mode(ssl_.get()) & SSL_VERIFY_PEER) ||
+        psk_callback_enabled_) {
       SSL_set_options(ssl_.get(), SSL_OP_NO_TICKET);
       resumption_disabled_ = true;
     }
@@ -1548,10 +1649,16 @@ bool TLSWrap::BindSessionsToServerName(std::string_view servername) {
 }
 
 int TLSWrap::SetCACerts(SecureContext* sc) {
-  int err = SSL_set1_verify_cert_store(ssl_.get(),
-                                       SSL_CTX_get_cert_store(sc->ctx().get()));
+  X509_STORE* store = SSL_CTX_get_cert_store(sc->ctx().get());
+  int err = SSL_set1_verify_cert_store(ssl_.get(), store);
   if (err != 1)
     return err;
+#ifdef OPENSSL_IS_BORINGSSL
+  SecureContext::ClearVerifyCRLs(ssl_.get());
+#else
+  verify_store_ = store;
+  trust_context_.reset(sc);
+#endif
 
   STACK_OF(X509_NAME)* list =
       SSL_dup_CA_list(SSL_CTX_get_client_CA_list(sc->ctx().get()));
@@ -1559,6 +1666,40 @@ int TLSWrap::SetCACerts(SecureContext* sc) {
   // NOTE: `SSL_set_client_CA_list` takes the ownership of `list`
   SSL_set_client_CA_list(ssl_.get(), list);
   return 1;
+}
+
+// Adds the CRLs of `sc` to the trust store currently used for peer
+// certificates without modifying the current store.
+int TLSWrap::AddCRLs(SecureContext* sc) {
+#ifdef OPENSSL_IS_BORINGSSL
+  return sc->AddVerifyCRLs(ssl_.get());
+#else
+  SecureContext* trust = trust_context_ ? trust_context_.get() : sc_.get();
+  X509_STORE* current = verify_store_;
+  if (current == nullptr)
+    current = SSL_CTX_get_cert_store(SSL_get_SSL_CTX(ssl_.get()));
+  X509_STORE* store = sc->GetStoreWithCRLs(current, trust);
+  if (store == nullptr || SSL_set1_verify_cert_store(ssl_.get(), store) != 1)
+    return 0;
+  verify_store_ = store;
+  return 1;
+#endif
+}
+
+// Applies a context selected for this connection after it was created. A
+// context without a certificate keeps the current certificate. A `ca` it
+// configured still replaces the trust store for peer certificates, including
+// CRLs added to it before, and a `crl` configured without `ca` is added to the
+// current trust store. A context with none of them changes nothing, or fails
+// if `require_credentials` is set.
+bool TLSWrap::UseSecureContext(SecureContext* sc, bool require_credentials) {
+  const bool has_cert = SSL_CTX_get0_certificate(sc->ctx().get()) != nullptr;
+  if (!has_cert && !sc->has_own_ca() && !sc->has_own_crl())
+    return !require_credentials;
+  if (has_cert && !UseSNIContext(ssl_, BaseObjectPtr<SecureContext>(sc)))
+    return false;
+  if (has_cert || sc->has_own_ca()) return SetCACerts(sc) == 1;
+  return AddCRLs(sc) == 1;
 }
 
 #ifndef OPENSSL_NO_PSK
@@ -1585,6 +1726,7 @@ void TLSWrap::EnablePskCallback(const FunctionCallbackInfo<Value>& args) {
   ASSIGN_OR_RETURN_UNWRAP(&wrap, args.This());
   CHECK_NOT_NULL(wrap->ssl_);
 
+  wrap->psk_callback_enabled_ = true;
   SSL_set_psk_server_callback(wrap->ssl_.get(), PskServerCallback);
   SSL_set_psk_client_callback(wrap->ssl_.get(), PskClientCallback);
 }
@@ -1734,19 +1876,11 @@ void TLSWrap::CertCbDone(const FunctionCallbackInfo<Value>& args) {
     // Store the SNI context for later use.
     w->sni_context_ = BaseObjectPtr<SecureContext>(sc);
 
-    // An SNI context without a certificate keeps the default context's
-    // certificate, but a `ca` it configured must still replace the default
-    // trust store for client certificates. A context with neither keeps the
-    // default context's trust store.
-    const bool has_cert = SSL_CTX_get0_certificate(sc->ctx().get()) != nullptr;
-    if (has_cert || sc->has_own_ca()) {
-      if ((has_cert && !UseSNIContext(w->ssl_, w->sni_context_)) ||
-          !w->SetCACerts(sc)) {
-        // Not clear why sometimes we throw error, and sometimes we call
-        // onerror(). Both cause .destroy(), but onerror does a bit more.
-        unsigned long err = ERR_get_error();  // NOLINT(runtime/int)
-        return ThrowCryptoError(env, err, "CertCbDone");
-      }
+    if (!w->UseSecureContext(sc, false)) {
+      // Not clear why sometimes we throw error, and sometimes we call
+      // onerror(). Both cause .destroy(), but onerror does a bit more.
+      unsigned long err = ERR_get_error();  // NOLINT(runtime/int)
+      return ThrowCryptoError(env, err, "CertCbDone");
     }
   } else if (ctx->IsObject()) {
     // Failure: incorrect SNI context object
@@ -1805,8 +1939,7 @@ void TLSWrap::SetKeyCert(const FunctionCallbackInfo<Value>& args) {
   if (cons->HasInstance(ctx)) {
     SecureContext* sc = Unwrap<SecureContext>(ctx.As<Object>());
     CHECK_NOT_NULL(sc);
-    if (!UseSNIContext(w->ssl_, BaseObjectPtr<SecureContext>(sc)) ||
-        !w->SetCACerts(sc)) {
+    if (!w->UseSecureContext(sc, true)) {
       unsigned long err = ERR_get_error();  // NOLINT(runtime/int)
       return ThrowCryptoError(env, err, "SetKeyCert");
     }
@@ -2282,6 +2415,13 @@ void TLSWrap::WritesIssuedByPrevListenerDone(
 }
 
 void TLSWrap::Cycle() {
+  // With no loop to extend, cycling now would re-enter the SSL library.
+  if (cycle_depth_ == 0 && in_ssl_library_call()) {
+    Debug(this, "Deferring cycle requested from the SSL library's stack");
+    ScheduleDeferredCycle();
+    return;
+  }
+
   // Prevent recursion
   if (++cycle_depth_ > 1)
     return;
@@ -2289,6 +2429,10 @@ void TLSWrap::Cycle() {
   for (; cycle_depth_ > 0; cycle_depth_--) {
     ClearIn();
     ClearOut();
+    // ClearOut() could defer a write/shutdown, so we ClearIn() again now
+    // to avoid needing a second pass:
+    ClearIn();
+    FlushPendingShutdown();
     // EncIn() doesn't exist, it happens via stream listener callbacks.
     EncOut();
   }
