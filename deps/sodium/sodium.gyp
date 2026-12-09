@@ -30,6 +30,7 @@
         'src/libsodium/crypto_pwhash/argon2/argon2-core.c',
         'src/libsodium/crypto_pwhash/argon2/argon2-fill-block-avx2.c',
         'src/libsodium/crypto_pwhash/argon2/argon2-fill-block-avx512f.c',
+        'src/libsodium/crypto_pwhash/argon2/argon2-fill-block-neon.c',
         'src/libsodium/crypto_pwhash/argon2/argon2-fill-block-ref.c',
         'src/libsodium/crypto_pwhash/argon2/argon2-fill-block-ssse3.c',
         'src/libsodium/crypto_pwhash/argon2/blake2b-long.c',
