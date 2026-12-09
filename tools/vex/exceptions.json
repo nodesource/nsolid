@@ -142,5 +142,348 @@
         }
       ]
     }
+  },
+  {
+    "cve": "CVE-2026-140244",
+    "status": "not_affected",
+    "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+    "impact_statement": "The flaw lets an archive extracted by node-tar before 8.0.0 create a link that points outside the extraction folder, or write through one. npm extracts package tarballs only through pacote, whose filter drops every Link and SymbolicLink entry before node-tar processes it. The only other extraction is node-gyp's, which reads the Node.js headers tarball from the configured download server, or a local --tarball file the user names. npm's other tar uses (npm pack, publish, download and diff) only list or create archives and never write entries to disk. A package therefore cannot make npm create the links this attack needs.",
+    "product": {
+      "@id": "pkg:generic/nodesource/nsolid",
+      "subcomponents": [
+        {
+          "@id": "pkg:npm/tar@7.5.24"
+        }
+      ]
+    }
+  },
+  {
+    "cve": "CVE-2026-140245",
+    "status": "not_affected",
+    "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+    "impact_statement": "The flaw lets an archive extracted by node-tar before 8.0.0 create a link that points outside the extraction folder, or write through one. npm extracts package tarballs only through pacote, whose filter drops every Link and SymbolicLink entry before node-tar processes it. The only other extraction is node-gyp's, which reads the Node.js headers tarball from the configured download server, or a local --tarball file the user names. npm's other tar uses (npm pack, publish, download and diff) only list or create archives and never write entries to disk. A package therefore cannot make npm create the links this attack needs.",
+    "product": {
+      "@id": "pkg:generic/nodesource/nsolid",
+      "subcomponents": [
+        {
+          "@id": "pkg:npm/tar@7.5.24"
+        }
+      ]
+    }
+  },
+  {
+    "cve": "CVE-2026-140246",
+    "status": "not_affected",
+    "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+    "impact_statement": "The flaw lets an archive extracted by node-tar before 8.0.0 create a link that points outside the extraction folder, or write through one. npm extracts package tarballs only through pacote, whose filter drops every Link and SymbolicLink entry before node-tar processes it. The only other extraction is node-gyp's, which reads the Node.js headers tarball from the configured download server, or a local --tarball file the user names. npm's other tar uses (npm pack, publish, download and diff) only list or create archives and never write entries to disk. A package therefore cannot make npm create the links this attack needs.",
+    "product": {
+      "@id": "pkg:generic/nodesource/nsolid",
+      "subcomponents": [
+        {
+          "@id": "pkg:npm/tar@7.5.24"
+        }
+      ]
+    }
+  },
+  {
+    "cve": "CVE-2026-140247",
+    "status": "not_affected",
+    "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+    "impact_statement": "The flaw lets an archive extracted by node-tar before 8.0.0 create a link that points outside the extraction folder, or write through one. npm extracts package tarballs only through pacote, whose filter drops every Link and SymbolicLink entry before node-tar processes it. The only other extraction is node-gyp's, which reads the Node.js headers tarball from the configured download server, or a local --tarball file the user names. npm's other tar uses (npm pack, publish, download and diff) only list or create archives and never write entries to disk. A package therefore cannot make npm create the links this attack needs.",
+    "product": {
+      "@id": "pkg:generic/nodesource/nsolid",
+      "subcomponents": [
+        {
+          "@id": "pkg:npm/tar@7.5.24"
+        }
+      ]
+    }
+  },
+  {
+    "cve": "CVE-2026-140248",
+    "status": "not_affected",
+    "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+    "impact_statement": "The flaw lets an archive extracted by node-tar before 8.0.0 create a link that points outside the extraction folder, or write through one. npm extracts package tarballs only through pacote, whose filter drops every Link and SymbolicLink entry before node-tar processes it. The only other extraction is node-gyp's, which reads the Node.js headers tarball from the configured download server, or a local --tarball file the user names. npm's other tar uses (npm pack, publish, download and diff) only list or create archives and never write entries to disk. A package therefore cannot make npm create the links this attack needs.",
+    "product": {
+      "@id": "pkg:generic/nodesource/nsolid",
+      "subcomponents": [
+        {
+          "@id": "pkg:npm/tar@7.5.24"
+        }
+      ]
+    }
+  },
+  {
+    "cve": "CVE-2026-140249",
+    "status": "not_affected",
+    "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+    "impact_statement": "The flaw lets an archive extracted by node-tar before 8.0.0 create a link that points outside the extraction folder, or write through one. npm extracts package tarballs only through pacote, whose filter drops every Link and SymbolicLink entry before node-tar processes it. The only other extraction is node-gyp's, which reads the Node.js headers tarball from the configured download server, or a local --tarball file the user names. npm's other tar uses (npm pack, publish, download and diff) only list or create archives and never write entries to disk. A package therefore cannot make npm create the links this attack needs.",
+    "product": {
+      "@id": "pkg:generic/nodesource/nsolid",
+      "subcomponents": [
+        {
+          "@id": "pkg:npm/tar@7.5.24"
+        }
+      ]
+    }
+  },
+  {
+    "cve": "CVE-2026-140250",
+    "status": "not_affected",
+    "justification": "vulnerable_code_cannot_be_controlled_by_adversary",
+    "impact_statement": "The flaw lets an archive extracted by node-tar before 8.0.0 create a link that points outside the extraction folder, or write through one. npm extracts package tarballs only through pacote, whose filter drops every Link and SymbolicLink entry before node-tar processes it. The only other extraction is node-gyp's, which reads the Node.js headers tarball from the configured download server, or a local --tarball file the user names. npm's other tar uses (npm pack, publish, download and diff) only list or create archives and never write entries to disk. A package therefore cannot make npm create the links this attack needs.",
+    "product": {
+      "@id": "pkg:generic/nodesource/nsolid",
+      "subcomponents": [
+        {
+          "@id": "pkg:npm/tar@7.5.24"
+        }
+      ]
+    }
+  },
+  {
+    "cve": "CVE-2026-140241",
+    "status": "not_affected",
+    "justification": "vulnerable_code_not_in_execute_path",
+    "impact_statement": "The crash happens when node-tar sees a zstd header and the running Node.js has no native zstd support. N|Solid on Node.js 24 always provides zlib zstd support, so the failing path is never taken.",
+    "product": {
+      "@id": "pkg:generic/nodesource/nsolid",
+      "subcomponents": [
+        {
+          "@id": "pkg:npm/tar@7.5.24"
+        }
+      ]
+    }
+  },
+  {
+    "cve": "CVE-2026-140252",
+    "status": "not_affected",
+    "justification": "vulnerable_code_not_in_execute_path",
+    "impact_statement": "The hang is in node-tar's synchronous extraction (UnpackSync, or x with sync: true). npm, pacote, node-gyp and libnpmdiff only use asynchronous extraction, listing and creation, so the affected code never runs.",
+    "product": {
+      "@id": "pkg:generic/nodesource/nsolid",
+      "subcomponents": [
+        {
+          "@id": "pkg:npm/tar@7.5.24"
+        }
+      ]
+    }
+  },
+  {
+    "cve": "CVE-2026-140118",
+    "status": "affected",
+    "action_statement": "A tar entry with a very long linkpath, which a PAX or GNU long-link header can attach to a regular file entry, makes node-tar use memory quadratic in its length until the process runs out of memory. pacote drops link entries but extracts regular files, so a malicious package tarball can crash npm install, also when npm would later reject the tarball's integrity, because extraction runs while the tarball downloads. The attacker must publish the package or control the registry or tarball URL npm downloads it from. The fix is only in node-tar 8, whose API change breaks npm, pacote and node-gyp; 7.5.24 is the last 7.x release. N|Solid will ship the fix when npm moves to tar 8 (https://github.com/npm/cli/issues/10404). Until then, install packages only from trusted registries and sources.",
+    "product": {
+      "@id": "pkg:generic/nodesource/nsolid",
+      "subcomponents": [
+        {
+          "@id": "pkg:npm/tar@7.5.24"
+        }
+      ]
+    }
+  },
+  {
+    "cve": "CVE-2026-140119",
+    "status": "affected",
+    "action_statement": "A tar entry with a very long linkpath, which a PAX or GNU long-link header can attach to a regular file entry, makes node-tar use memory quadratic in its length until the process runs out of memory. pacote drops link entries but extracts regular files, so a malicious package tarball can crash npm install, also when npm would later reject the tarball's integrity, because extraction runs while the tarball downloads. The attacker must publish the package or control the registry or tarball URL npm downloads it from. The fix is only in node-tar 8, whose API change breaks npm, pacote and node-gyp; 7.5.24 is the last 7.x release. N|Solid will ship the fix when npm moves to tar 8 (https://github.com/npm/cli/issues/10404). Until then, install packages only from trusted registries and sources.",
+    "product": {
+      "@id": "pkg:generic/nodesource/nsolid",
+      "subcomponents": [
+        {
+          "@id": "pkg:npm/tar@7.5.24"
+        }
+      ]
+    }
+  },
+  {
+    "cve": "CVE-2026-140229",
+    "status": "affected",
+    "action_statement": "A crafted compressed tarball makes node-tar use unbounded memory while decompressing it, so a malicious package tarball can make npm install run out of memory, also when npm would later reject the tarball's integrity, because extraction runs while the tarball downloads. The attacker must publish the package or control the registry or tarball URL npm downloads it from. The fix is only in node-tar 8, whose API change breaks npm, pacote and node-gyp; 7.5.24 is the last 7.x release. N|Solid will ship the fix when npm moves to tar 8 (https://github.com/npm/cli/issues/10404). Until then, install packages only from trusted registries and sources.",
+    "product": {
+      "@id": "pkg:generic/nodesource/nsolid",
+      "subcomponents": [
+        {
+          "@id": "pkg:npm/tar@7.5.24"
+        }
+      ]
+    }
+  },
+  {
+    "cve": "CVE-2026-140230",
+    "status": "affected",
+    "action_statement": "A tar entry with a very long linkpath, which a PAX or GNU long-link header can attach to a regular file entry, makes node-tar use memory quadratic in its length until the process runs out of memory. pacote drops link entries but extracts regular files, so a malicious package tarball can crash npm install, also when npm would later reject the tarball's integrity, because extraction runs while the tarball downloads. The attacker must publish the package or control the registry or tarball URL npm downloads it from. The fix is only in node-tar 8, whose API change breaks npm, pacote and node-gyp; 7.5.24 is the last 7.x release. N|Solid will ship the fix when npm moves to tar 8 (https://github.com/npm/cli/issues/10404). Until then, install packages only from trusted registries and sources.",
+    "product": {
+      "@id": "pkg:generic/nodesource/nsolid",
+      "subcomponents": [
+        {
+          "@id": "pkg:npm/tar@7.5.24"
+        }
+      ]
+    }
+  },
+  {
+    "cve": "CVE-2026-140231",
+    "status": "affected",
+    "action_statement": "A crafted compressed tarball makes node-tar use unbounded memory while decompressing it, so a malicious package tarball can make npm install run out of memory, also when npm would later reject the tarball's integrity, because extraction runs while the tarball downloads. The attacker must publish the package or control the registry or tarball URL npm downloads it from. The fix is only in node-tar 8, whose API change breaks npm, pacote and node-gyp; 7.5.24 is the last 7.x release. N|Solid will ship the fix when npm moves to tar 8 (https://github.com/npm/cli/issues/10404). Until then, install packages only from trusted registries and sources.",
+    "product": {
+      "@id": "pkg:generic/nodesource/nsolid",
+      "subcomponents": [
+        {
+          "@id": "pkg:npm/tar@7.5.24"
+        }
+      ]
+    }
+  },
+  {
+    "cve": "CVE-2026-140234",
+    "status": "affected",
+    "action_statement": "A crafted tar header makes node-tar read the archive's entries differently from other tar implementations, so a tarball can show security scanners and reviewers different files from the ones npm installs. The files npm writes stay inside that package's own folder. A crafted header can also crash npm install. The attacker must publish the package or control the registry or tarball URL npm downloads it from. The fix is only in node-tar 8, whose API change breaks npm, pacote and node-gyp; 7.5.24 is the last 7.x release. N|Solid will ship the fix when npm moves to tar 8 (https://github.com/npm/cli/issues/10404). Until then, install packages only from trusted registries and sources.",
+    "product": {
+      "@id": "pkg:generic/nodesource/nsolid",
+      "subcomponents": [
+        {
+          "@id": "pkg:npm/tar@7.5.24"
+        }
+      ]
+    }
+  },
+  {
+    "cve": "CVE-2026-140235",
+    "status": "affected",
+    "action_statement": "node-tar splits PAX extended-header records on newlines instead of by their length, so a newline in a file name can forge another record, such as the entry's path. node-tar also writes such names unescaped when it packs, so anyone who can add one file to a package's source tree can craft its published tarball when it is packed with npm pack or npm publish. On Windows, where backslashes become path separators on extraction, the forged path can overwrite the package's own package.json during npm install, so npm or Node.js can run install scripts or entry points the attacker chose. Elsewhere, the tarball can show security scanners and reviewers different files from the ones npm installs; the files npm writes stay inside that package's own folder. The fix is only in node-tar 8, whose API change breaks npm, pacote and node-gyp; 7.5.24 is the last 7.x release. N|Solid will ship the fix when npm moves to tar 8 (https://github.com/npm/cli/issues/10404). Until then, install packages only from trusted sources, and use --ignore-scripts on Windows where package install scripts are not needed.",
+    "product": {
+      "@id": "pkg:generic/nodesource/nsolid",
+      "subcomponents": [
+        {
+          "@id": "pkg:npm/tar@7.5.24"
+        }
+      ]
+    }
+  },
+  {
+    "cve": "CVE-2026-140236",
+    "status": "affected",
+    "action_statement": "A crafted tar header makes node-tar read the archive's entries differently from other tar implementations, so a tarball can show security scanners and reviewers different files from the ones npm installs. The files npm writes stay inside that package's own folder. The attacker must publish the package or control the registry or tarball URL npm downloads it from. The fix is only in node-tar 8, whose API change breaks npm, pacote and node-gyp; 7.5.24 is the last 7.x release. N|Solid will ship the fix when npm moves to tar 8 (https://github.com/npm/cli/issues/10404). Until then, install packages only from trusted registries and sources.",
+    "product": {
+      "@id": "pkg:generic/nodesource/nsolid",
+      "subcomponents": [
+        {
+          "@id": "pkg:npm/tar@7.5.24"
+        }
+      ]
+    }
+  },
+  {
+    "cve": "CVE-2026-140237",
+    "status": "affected",
+    "action_statement": "A crafted tar header makes node-tar read the archive's entries differently from other tar implementations, so a tarball can show security scanners and reviewers different files from the ones npm installs. The files npm writes stay inside that package's own folder. The attacker must publish the package or control the registry or tarball URL npm downloads it from. The fix is only in node-tar 8, whose API change breaks npm, pacote and node-gyp; 7.5.24 is the last 7.x release. N|Solid will ship the fix when npm moves to tar 8 (https://github.com/npm/cli/issues/10404). Until then, install packages only from trusted registries and sources.",
+    "product": {
+      "@id": "pkg:generic/nodesource/nsolid",
+      "subcomponents": [
+        {
+          "@id": "pkg:npm/tar@7.5.24"
+        }
+      ]
+    }
+  },
+  {
+    "cve": "CVE-2026-140238",
+    "status": "affected",
+    "action_statement": "node-tar splits PAX extended-header records on newlines instead of by their length, so a newline in a file name can forge another record, such as the entry's path. node-tar also writes such names unescaped when it packs, so anyone who can add one file to a package's source tree can craft its published tarball when it is packed with npm pack or npm publish. On Windows, where backslashes become path separators on extraction, the forged path can overwrite the package's own package.json during npm install, so npm or Node.js can run install scripts or entry points the attacker chose. Elsewhere, the tarball can show security scanners and reviewers different files from the ones npm installs; the files npm writes stay inside that package's own folder. The fix is only in node-tar 8, whose API change breaks npm, pacote and node-gyp; 7.5.24 is the last 7.x release. N|Solid will ship the fix when npm moves to tar 8 (https://github.com/npm/cli/issues/10404). Until then, install packages only from trusted sources, and use --ignore-scripts on Windows where package install scripts are not needed.",
+    "product": {
+      "@id": "pkg:generic/nodesource/nsolid",
+      "subcomponents": [
+        {
+          "@id": "pkg:npm/tar@7.5.24"
+        }
+      ]
+    }
+  },
+  {
+    "cve": "CVE-2026-140239",
+    "status": "affected",
+    "action_statement": "A global PAX extended header sets linkpath on every regular file entry that follows it, and node-tar reserves that linkpath while extracting each file. pacote extracts regular files, so a malicious package tarball can make npm install hang, or run out of memory with a long linkpath; running out of memory happens even when npm would later reject the tarball's integrity. The attacker must publish the package or control the registry or tarball URL npm downloads it from. The fix is only in node-tar 8, whose API change breaks npm, pacote and node-gyp; 7.5.24 is the last 7.x release. N|Solid will ship the fix when npm moves to tar 8 (https://github.com/npm/cli/issues/10404). Until then, install packages only from trusted registries and sources.",
+    "product": {
+      "@id": "pkg:generic/nodesource/nsolid",
+      "subcomponents": [
+        {
+          "@id": "pkg:npm/tar@7.5.24"
+        }
+      ]
+    }
+  },
+  {
+    "cve": "CVE-2026-140240",
+    "status": "affected",
+    "action_statement": "A tar entry with a very long linkpath, which a PAX or GNU long-link header can attach to a regular file entry, makes node-tar use memory quadratic in its length until the process runs out of memory. pacote drops link entries but extracts regular files, so a malicious package tarball can crash npm install, also when npm would later reject the tarball's integrity, because extraction runs while the tarball downloads. The attacker must publish the package or control the registry or tarball URL npm downloads it from. The fix is only in node-tar 8, whose API change breaks npm, pacote and node-gyp; 7.5.24 is the last 7.x release. N|Solid will ship the fix when npm moves to tar 8 (https://github.com/npm/cli/issues/10404). Until then, install packages only from trusted registries and sources.",
+    "product": {
+      "@id": "pkg:generic/nodesource/nsolid",
+      "subcomponents": [
+        {
+          "@id": "pkg:npm/tar@7.5.24"
+        }
+      ]
+    }
+  },
+  {
+    "cve": "CVE-2026-140251",
+    "status": "affected",
+    "action_statement": "A crafted tarball makes node-tar's asynchronous extraction never finish, so a malicious package tarball can make npm install hang. The attacker must publish the package or control the registry or tarball URL npm downloads it from. The fix is only in node-tar 8, whose API change breaks npm, pacote and node-gyp; 7.5.24 is the last 7.x release. N|Solid will ship the fix when npm moves to tar 8 (https://github.com/npm/cli/issues/10404). Until then, install packages only from trusted registries and sources.",
+    "product": {
+      "@id": "pkg:generic/nodesource/nsolid",
+      "subcomponents": [
+        {
+          "@id": "pkg:npm/tar@7.5.24"
+        }
+      ]
+    }
+  },
+  {
+    "cve": "CVE-2026-144291",
+    "status": "not_affected",
+    "justification": "vulnerable_code_not_present",
+    "impact_statement": "The bypass is in glob versions that build absolute ignore patterns by pasting the cwd or root path into a pattern string, where braces in that path are expanded. glob 13.0.6, the version npm bundles, matches absolute ignore patterns directly against each entry's full path and never builds a pattern from the cwd or root path, so the vulnerable code is not present.",
+    "product": {
+      "@id": "pkg:generic/nodesource/nsolid",
+      "subcomponents": [
+        {
+          "@id": "pkg:npm/glob@13.0.6"
+        }
+      ]
+    }
+  },
+  {
+    "cve": "CVE-2026-137196",
+    "status": "not_affected",
+    "justification": "inline_mitigations_already_exist",
+    "impact_statement": "glob 13.0.6 matches ignore patterns without the braceExpandMax limit of 10,000 it applies to other patterns, so a brace-heavy ignore pattern costs CPU time. npm's only glob ignore option is in @npmcli/map-workspaces, whose callers pass none of their own: it adds '**/node_modules/**' and the negated patterns from the workspaces field of a package.json. That package.json is the user's own project, a package.json with workspaces in a directory above it, or a git dependency that declares workspaces or install scripts, which npm prepares by running npm install in its clone; packages from the registry cannot supply it. minimatch's default limit of 100,000 expansions still bounds ignore patterns. The same workspaces input already costs up to 16 seconds through glob's limited patterns, and up to 13 seconds through map-workspaces' own minimatch calls, which the fix does not change; through the ignore patterns it cost up to 35 seconds, for a single npm command. These are measurements on a small tree with N|Solid 22.23.5.",
+    "product": {
+      "@id": "pkg:generic/nodesource/nsolid",
+      "subcomponents": [
+        {
+          "@id": "pkg:npm/glob@13.0.6"
+        }
+      ]
+    }
+  },
+  {
+    "cve": "CVE-2026-140006",
+    "status": "not_affected",
+    "justification": "vulnerable_code_not_in_execute_path",
+    "impact_statement": "escape() mishandles a leading '!' or '#' and escaped backslashes. No code in npm calls minimatch.escape() or glob.escape(); glob 13.0.6 only re-exports escape() from its inlined minimatch copy and never calls it. Node.js's own minimatch copy is used by fs.glob and fs.watch, which do not call escape() either.",
+    "product": {
+      "@id": "pkg:generic/nodesource/nsolid",
+      "subcomponents": [
+        {
+          "@id": "pkg:npm/minimatch@10.2.5"
+        },
+        {
+          "@id": "pkg:npm/minimatch@10.2.6"
+        },
+        {
+          "@id": "pkg:npm/glob@13.0.6"
+        }
+      ]
+    }
   }
 ]
