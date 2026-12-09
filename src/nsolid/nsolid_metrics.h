@@ -47,6 +47,7 @@ void AggregateHistogram(
     opentelemetry::sdk::metrics::MetricAttributes&& metric_attrs);
 
 void MergeHistogramPoints(
+    // NOLINTNEXTLINE(runtime/references)
     SharedPointDataAttributes& accumulated,
     const SharedPointDataAttributes& next,
     size_t cardinality_limit = kHistogramCardinalityLimit);

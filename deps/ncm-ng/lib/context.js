@@ -7,7 +7,7 @@ exports.createFlowContext = createFlowContext
 // it's worker contexts.  Flow and Worker contexts have some of their own
 // particular properties / methods.
 
-const uuid = require('uuid')
+const { randomUUID } = require('node:crypto')
 
 function createFlowContext (flow) {
   return new FlowContext(flow)
@@ -15,7 +15,7 @@ function createFlowContext (flow) {
 
 class Context {
   constructor () {
-    this.id = uuid.v4().substring(0, 7)
+    this.id = randomUUID().substring(0, 7)
     this.data = {}
     this.timeStart = null
     this.timeStop = null

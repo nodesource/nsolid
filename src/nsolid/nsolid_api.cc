@@ -93,7 +93,9 @@ static void calculateHttpDnsPtiles(
     std::atomic<double>& median,  // NOLINT(runtime/references)
     std::atomic<double>& ptile);  // NOLINT(runtime/references)
 static void calculatePtiles(std::vector<double>* vals, double* med, double* nn);
+// NOLINTNEXTLINE(runtime/references)
 static void harvestHistogram(UniqueAttributesHashMap& hashmap,
+                             // NOLINTNEXTLINE(runtime/references)
                              SharedPointDataAttributes& points);
 
 // EnvList runs a timer every blocked_loop_interval milliseconds to check if
@@ -2424,7 +2426,9 @@ void EnvInst::get_heap_stats_(EnvInst* envinst,
   stor->number_of_detached_contexts = s.number_of_detached_contexts();
 }
 
+// NOLINTNEXTLINE(runtime/references)
 void harvestHistogram(UniqueAttributesHashMap& hashmap,
+                      // NOLINTNEXTLINE(runtime/references)
                       SharedPointDataAttributes& points) {
   auto new_points = std::make_shared<PointDataAttributesVector>();
   hashmap->GetAllEntries(

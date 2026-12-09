@@ -113,6 +113,7 @@ void AggregateHistogram(AttributesHashMap* hashmap,
   agg->Aggregate(value_seconds);
 }
 
+// NOLINTNEXTLINE(runtime/references)
 void MergeHistogramPoints(SharedPointDataAttributes& accumulated,
                           const SharedPointDataAttributes& next,
                           size_t cardinality_limit) {
