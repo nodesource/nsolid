@@ -170,6 +170,14 @@ tests.push({
       let metrics = 0;
       const opts = { opts: { env: { NSOLID_INTERVAL: '3600000' } } };
       playground.bootstrap(opts, mustSucceed(async () => {
+        // The playground doesn't pass periodic metrics to the test, so read
+        // them from the bus.
+        playground.zmqAgentBus.on('agent-metrics', (agentId, data) => {
+          if (reconfigured && data.app === 'resumed-metrics' &&
+              ++metrics === 2) {
+            resolve();
+          }
+        });
         const child = playground.client.child();
         for (const config of [
           { pauseMetrics: true },
@@ -181,12 +189,7 @@ tests.push({
           assert.strictEqual(msg.type, 'nativeConfig');
         }
         reconfigured = true;
-      }), (eventType, agentId, data) => {
-        if (reconfigured && eventType === 'agent-metrics' &&
-            data.app === 'resumed-metrics' && ++metrics === 2) {
-          resolve();
-        }
-      });
+      }));
     });
   },
 });
