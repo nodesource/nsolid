@@ -3182,12 +3182,11 @@ static void close_nsolid_loader(void* ptr) {
 
 
 static void run_nsolid_loader(ns_timer* handle, Environment* env) {
-  Isolate* isolate = Isolate::GetCurrent();
-
-  CHECK_EQ(env, Environment::GetCurrent(isolate));
+  Isolate* isolate = env->isolate();
+  CHECK_EQ(isolate, Isolate::GetCurrent());
 
   if (env->can_call_into_js()) {
-    HandleScope handle_scope(env->isolate());
+    HandleScope handle_scope(isolate);
     Context::Scope context_scope(env->context());
     env->nsolid_loader_fn()->Call(
         env->context(), env->process_object(), 0, nullptr).ToLocalChecked();

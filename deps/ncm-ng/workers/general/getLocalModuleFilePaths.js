@@ -71,7 +71,7 @@ async function run (context, input) {
   if (!hadMainFile) {
     // The default entry point is always "index.js".
     const indexPath = path.join(input.dir, 'index.js')
-    const hasIndexJs = await pathType.file(indexPath)
+    const hasIndexJs = await pathType.isFile(indexPath)
     if (hasIndexJs) {
       entryPoints.add('index.js')
     }
@@ -105,8 +105,9 @@ async function run (context, input) {
   // Avoids race conditions & unnecessary duplicate processing,
   // which could occur from multiple entry points.
   for (const fileName of entryPoints) {
+    const parsedPath = path.parse(fileName)
     await getLocalRequiresFromFileRecursive({
-      baseDir, dirName: '', fileName, filePaths, logTag
+      baseDir, dirName: parsedPath.dir, fileName: parsedPath.base, filePaths, logTag
     })
   }
 

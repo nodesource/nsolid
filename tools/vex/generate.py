@@ -16,7 +16,7 @@ JUSTIFICATIONS = {
     'inline_mitigations_already_exist',
 }
 
-STATUSES = {'not_affected', 'fixed'}
+STATUSES = {'not_affected', 'fixed', 'affected'}
 
 def validate_product(product):
   if isinstance(product, str):
@@ -62,6 +62,12 @@ def validate_exception(exception):
       raise ValueError('Fixed statements must not include justification')
     if action_statement is not None and not isinstance(action_statement, str):
       raise ValueError(f'Invalid action statement: {action_statement!r}')
+  elif status == 'affected':
+    if justification is not None:
+      raise ValueError('Affected statements must not include justification')
+    # OpenVEX requires an action statement for affected products.
+    if not isinstance(action_statement, str) or not action_statement:
+      raise ValueError(f'Invalid action statement: {action_statement!r}')
   if product is not None:
     validate_product(product)
 
@@ -86,6 +92,8 @@ def generate_document(exceptions, timestamp=None):
     elif statement['status'] == 'fixed':
       if 'action_statement' in exception:
         statement['action_statement'] = exception['action_statement']
+    elif statement['status'] == 'affected':
+      statement['action_statement'] = exception['action_statement']
 
     statements.append(statement)
   if timestamp is None:
