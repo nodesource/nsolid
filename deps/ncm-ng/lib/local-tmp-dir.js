@@ -1,20 +1,12 @@
 'use strict'
 
-const util = require('util')
-
-const mkdirpP = util.promisify(require('mkdirp'))
-const rimraf = require('rimraf')
-const rimrafP = util.promisify(rimraf)
+const { mkdir } = require('node:fs/promises')
 
 module.exports = localTmp
 
 async function localTmp (tmpPath) {
-  const rmOpts = {
-    glob: false
-  }
-
   try {
-    await mkdirpP(tmpPath)
+    await mkdir(tmpPath, { recursive: true })
   } catch (_) {}
 
   return { tmpPath, tmpCleanupFn: () => {} }
