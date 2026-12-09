@@ -645,6 +645,9 @@ server.on('keylog', (line, tlsSocket) => {
 <!-- YAML
 added: v0.9.2
 changes:
+  - version: v26.15.0
+    pr-url: https://github.com/nodejs-private/node-private/pull/951
+    description: The `sessionData` is now opaque and bound to the SNI.
   - version: v0.11.12
     pr-url: https://github.com/nodejs/node-v0.x-archive/pull/7118
     description: The `callback` argument is now supported.
@@ -660,6 +663,13 @@ The listener callback is passed three arguments when called:
 * `sessionData` {Buffer} The TLS session data
 * `callback` {Function} A callback function taking no arguments that must be
   invoked in order for data to be sent or received over the secure connection.
+
+`sessionData` is an opaque Node.js value, not a DER-encoded TLS session. It is
+bound to the ClientHello SNI and must be stored and returned without
+modification. Session data cached by Node.js versions that predate this binding
+is rejected as a cache miss, and the connection continues with a full
+handshake. Applications sharing a session cache between Node.js versions during
+a rolling upgrade must tolerate temporary cache misses and full handshakes.
 
 Listening for this event will have an effect only on connections established
 after the addition of the event listener.
@@ -716,6 +726,10 @@ An npm module like [asn1.js][] may be used to parse the certificates.
 
 <!-- YAML
 added: v0.9.2
+changes:
+  - version: v26.15.0
+    pr-url: https://github.com/nodejs-private/node-private/pull/951
+    description: The `sessionData` is now opaque and bound to the SNI.
 -->
 
 The `'resumeSession'` event is emitted when the client requests to resume a
@@ -731,6 +745,7 @@ called:
 The event listener should perform a lookup in external storage for the
 `sessionData` saved by the [`'newSession'`][] event handler using the given
 `sessionId`. If found, call `callback(null, sessionData)` to resume the session.
+The value must be treated as opaque and returned without modification.
 If not found, the session cannot be resumed. `callback()` must be called
 without `sessionData` so that the handshake can continue and a new session can
 be created. It is possible to call `callback(err)` to terminate the incoming
@@ -1648,6 +1663,12 @@ The `tlsSocket.setKeyCert()` method sets the private key and certificate to use
 for the socket. This is mainly useful if you wish to select a server certificate
 from a TLS server's `ALPNCallback`.
 
+If `context` has no certificate, the socket keeps its current certificate and
+only the `ca` and `crl` of `context` are applied. A `ca` replaces the trust
+store used to verify the peer certificate, including any CRL added to it
+before, while a `crl` without a `ca` is added to the current trust store. A
+context without a certificate, `ca` or `crl` throws an error.
+
 ### `tlsSocket.setMaxSendFragment(size)`
 
 <!-- YAML
@@ -1667,6 +1688,27 @@ and its integrity is verified; large fragments can span multiple roundtrips
 and their processing can be delayed due to packet loss or reordering. However,
 smaller fragments add extra TLS framing bytes and CPU overhead, which may
 decrease overall server throughput.
+
+### `tlsSocket.socket`
+
+<!-- YAML
+added: v26.14.0
+-->
+
+* Type: {net.Socket|stream.Duplex|null}
+
+The underlying socket or stream that this socket reads and writes TLS data
+through. This is the `socket` passed to [`new tls.TLSSocket()`][] or
+[`tls.connect()`][], or the connection given to a [`tls.Server`][] by its
+`'connection'` event.
+
+This is only `null` for client sockets that manage their own connection,
+created by [`tls.connect()`][] with a `port` or `path` rather than a `socket`.
+Connection details such as `remoteAddress` are then available directly on this
+socket. Server sockets always have an underlying socket.
+
+This remains available after the socket has been destroyed, for example to
+identify the underlying connection from a [`'tlsClientError'`][] listener.
 
 ## `tls.checkServerIdentity(hostname, cert)`
 
@@ -2226,7 +2268,8 @@ changes:
     e.g. `0x05hello0x05world`, where the first byte is the length of the next
     protocol name. Passing an array is usually much simpler, e.g.
     `['hello', 'world']`. (Protocols should be ordered by their priority.)
-  * `ALPNCallback` {Function} If set, this will be called when a
+  * `ALPNCallback` {Function} If set, this will be called
+    (with `this` set to the `tls.TLSSocket` instance) when a
     client opens a connection using the ALPN extension. One argument will
     be passed to the callback: an object containing `servername` and
     `protocols` fields, respectively containing the server name from
@@ -2258,7 +2301,8 @@ changes:
     [Session Resumption][] for more information. **Default:** `300`.
   * `SNICallback(servername, callback)` {Function} A function that will be
     called if the client supports SNI TLS extension. Two arguments will be
-    passed when called: `servername` and `callback`. `callback` is an
+    passed when called: `servername` and `callback`, with `this` set to the
+    `tls.TLSSocket` instance associated with the connection. `callback` is an
     error-first callback that takes two optional arguments: `error` and `ctx`.
     `ctx`, if provided, is a `SecureContext` instance.
     [`tls.createSecureContext()`][] can be used to get a proper `SecureContext`.
@@ -2583,6 +2627,7 @@ added: v0.11.3
 [`'secureConnect'`]: #event-secureconnect
 [`'secureConnection'`]: #event-secureconnection
 [`'session'`]: #event-session
+[`'tlsClientError'`]: #event-tlsclienterror
 [`--tls-cipher-list`]: cli.md#--tls-cipher-listlist
 [`--use-bundled-ca`]: cli.md#--use-bundled-ca---use-openssl-ca
 [`--use-openssl-ca`]: cli.md#--use-bundled-ca---use-openssl-ca
@@ -2598,6 +2643,7 @@ added: v0.11.3
 [`net.Server`]: net.md#class-netserver
 [`net.Socket`]: net.md#class-netsocket
 [`net.createServer()`]: net.md#netcreateserveroptions-connectionlistener
+[`new tls.TLSSocket()`]: #new-tlstlssocketsocket-options
 [`server.addContext()`]: #serveraddcontexthostname-context
 [`server.getTicketKeys()`]: #servergetticketkeys
 [`server.listen()`]: net.md#serverlisten

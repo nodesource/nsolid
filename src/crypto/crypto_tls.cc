@@ -73,6 +73,20 @@ namespace crypto {
 
 namespace {
 
+void InjectOpenSSLErrorForTesting(const FunctionCallbackInfo<Value>&) {
+#if NCRYPTO_USE_OPENSSL3_PROVIDER
+  ERR_raise(ERR_LIB_USER, ERR_R_INTERNAL_ERROR);
+#elif NCRYPTO_USE_BORINGSSL || NCRYPTO_USE_LEGACY_OPENSSL
+  ERR_put_error(ERR_LIB_USER, 0, ERR_R_INTERNAL_ERROR, __FILE__, __LINE__);
+#else
+#error "Unsupported crypto backend"
+#endif
+}
+
+void HasOpenSSLErrorForTesting(const FunctionCallbackInfo<Value>& args) {
+  args.GetReturnValue().Set(ERR_peek_error() != 0);
+}
+
 // Our custom implementation of the certificate verify callback
 // used when establishing a TLS handshake. Because we cannot perform
 // I/O quickly enough with X509_STORE_CTX_ APIs in this callback,
@@ -870,20 +884,19 @@ void TLSWrap::ClearOut() {
   MarkPopErrorOnReturn mark_pop_error_on_return;
 
   char out[kClearOutChunkSize];
+  int length = 0;
   int read;
-  for (;;) {
-    {
-      SSLLibraryCallScope ssl_library_call_scope(this);
-      read = SSL_read(ssl_.get(), out, sizeof(out));
-    }
-    Debug(this, "Read %d bytes of cleartext output", read);
 
-    if (read <= 0)
-      break;
-
+  // Emits out[0, length). Returns false if JS destroyed the SSL context.
+  auto emit = [&]() {
     char* current = out;
-    while (read > 0) {
-      int avail = read;
+    while (length > 0) {
+      if (IsClosing()) {
+        Debug(this, "Returning from TLS read loop, stream is closing");
+        return false;
+      }
+
+      int avail = length;
 
       uv_buf_t buf = EmitAlloc(avail);
       if (static_cast<int>(buf.len) < avail)
@@ -896,12 +909,45 @@ void TLSWrap::ClearOut() {
       // check that ssl_ != nullptr afterwards.
       if (ssl_ == nullptr) {
         Debug(this, "Returning from read loop, ssl_ == nullptr");
-        return;
+        return false;
       }
 
-      read -= avail;
+      length -= avail;
       current += avail;
     }
+    return true;
+  };
+
+  for (;;) {
+    {
+      SSLLibraryCallScope ssl_library_call_scope(this);
+      if (ERR_set_mark() != 0) ERR_clear_error();
+      read = SSL_read(ssl_.get(), out + length, kClearOutChunkSize - length);
+    }
+    Debug(this, "Read %d bytes of cleartext output", read);
+
+    if (read <= 0) break;
+    length += read;
+
+    // SSL_read() returns at most one record. If the next record is already
+    // buffered, decrypt it into the same chunk instead of emitting one read
+    // per record. This is limited to application data records that are too
+    // long to be empty: other record types can trigger callbacks, e.g. for
+    // renegotiation, that have to run after the preceding data has been
+    // emitted, and SSL_read() skips over empty records to whatever follows.
+    // With read-ahead disabled, enc_in_ is at a record boundary after a
+    // successful read. The header need not be followed by a complete record:
+    // SSL_read() can return WANT_READ, and the path below emits the batch.
+    size_t pending;
+    const unsigned char* next = reinterpret_cast<const unsigned char*>(
+        NodeBIO::FromBIO(enc_in_)->Peek(&pending));
+    if (length < kClearOutChunkSize && pending >= SSL3_RT_HEADER_LENGTH &&
+        next[0] == SSL3_RT_APPLICATION_DATA &&
+        (next[3] << 8 | next[4]) > SSL3_RT_MAX_ENCRYPTED_OVERHEAD) {
+      continue;
+    }
+
+    if (!emit()) return;
   }
 
   // We need to check whether an error occurred or the connection was
@@ -909,13 +955,15 @@ void TLSWrap::ClearOut() {
   // See node#1642 and SSL_read(3SSL) for details. SSL_get_error must be
   // called immediately after SSL_read, without calling into JS, which may
   // change OpenSSL's error queue, modify ssl_, or even destroy ssl_
-  // altogether.
+  // altogether. Data that was read before the failure is emitted once the
+  // error has been captured, before it is reported.
   if (read <= 0) {
     HandleScope handle_scope(env()->isolate());
     Local<Value> error;
     int err = SSL_get_error(ssl_.get(), read);
     switch (err) {
       case SSL_ERROR_ZERO_RETURN:
+        if (!emit()) return;
         if (!flags_.eof) {
           flags_.eof = true;
           EmitRead(UV_EOF);
@@ -965,7 +1013,13 @@ void TLSWrap::ClearOut() {
         break;
 
       default:
+        emit();
         return;
+    }
+
+    if (!emit()) {
+      Debug(this, "Got SSL error (%d) but not calling onerror", err);
+      return;
     }
 
     Debug(this, "Got SSL error (%d), calling onerror", err);
@@ -999,6 +1053,7 @@ void TLSWrap::ClearIn() {
   int written;
   {
     SSLLibraryCallScope ssl_library_call_scope(this);
+    if (ERR_set_mark() != 0) ERR_clear_error();
     written = SSL_write(ssl_.get(), bs->Data(), bs->ByteLength());
   }
   Debug(this, "Writing %zu bytes, written = %d", bs->ByteLength(), written);
@@ -1053,7 +1108,8 @@ bool TLSWrap::IsAlive() {
 }
 
 bool TLSWrap::IsClosing() {
-  return underlying_stream()->IsClosing();
+  StreamBase* stream = underlying_stream();
+  return stream == nullptr || stream->IsClosing();
 }
 
 int TLSWrap::ReadStart() {
@@ -1201,6 +1257,7 @@ int TLSWrap::DoWrite(WriteWrap* w,
     NodeBIO::FromBIO(enc_out_)->set_allocate_tls_hint(length);
     {
       SSLLibraryCallScope ssl_library_call_scope(this);
+      if (ERR_set_mark() != 0) ERR_clear_error();
       written = SSL_write(ssl_.get(), bs->Data(), length);
     }
   } else {
@@ -1209,6 +1266,7 @@ int TLSWrap::DoWrite(WriteWrap* w,
     NodeBIO::FromBIO(enc_out_)->set_allocate_tls_hint(buf->len);
     {
       SSLLibraryCallScope ssl_library_call_scope(this);
+      if (ERR_set_mark() != 0) ERR_clear_error();
       written = SSL_write(ssl_.get(), buf->base, buf->len);
     }
 
@@ -1460,6 +1518,10 @@ void TLSWrap::Destroy() {
     underlying_stream()->RemoveStreamListener(this);
 
   sc_.reset();
+#ifndef OPENSSL_IS_BORINGSSL
+  trust_context_.reset();
+  verify_store_ = nullptr;
+#endif
 }
 
 void TLSWrap::EnableCertCb(const FunctionCallbackInfo<Value>& args) {
@@ -1551,10 +1613,12 @@ bool TLSWrap::PinServerName(std::string_view servername) {
 }
 
 bool TLSWrap::BindSessionsToServerName(std::string_view servername) {
-  // If we have no session id context and we need to verify peers, we reject
-  // all resumption since we can't do so securely.
+  // If we have no session id context and we need to authenticate peers (with
+  // client certificates or a PSK callback), we reject all resumption since we
+  // can't do so securely.
   if (sc_->session_id_context().empty()) {
-    if (SSL_get_verify_mode(ssl_.get()) & SSL_VERIFY_PEER) {
+    if ((SSL_get_verify_mode(ssl_.get()) & SSL_VERIFY_PEER) ||
+        flags_.psk_callback_enabled) {
       SSL_set_options(ssl_.get(), SSL_OP_NO_TICKET);
       flags_.resumption_disabled = true;
     }
@@ -1577,10 +1641,17 @@ bool TLSWrap::BindSessionsToServerName(std::string_view servername) {
 }
 
 int TLSWrap::SetCACerts(SecureContext* sc) {
-  int err = SSL_set1_verify_cert_store(ssl_.get(),
-                                       SSL_CTX_get_cert_store(sc->ctx().get()));
+  X509_STORE* store = SSL_CTX_get_cert_store(sc->ctx().get());
+  int err = SSL_set1_verify_cert_store(ssl_.get(), store);
   if (err != 1)
     return err;
+#ifdef OPENSSL_IS_BORINGSSL
+  SecureContext::ClearVerifyCRLs(ssl_.get());
+#elif NCRYPTO_USE_OPENSSL3_PROVIDER || NCRYPTO_USE_LEGACY_OPENSSL
+  verify_store_ = store;
+#else
+#error "Unsupported crypto backend"
+#endif
 
   STACK_OF(X509_NAME)* list =
       SSL_dup_CA_list(SSL_CTX_get_client_CA_list(sc->ctx().get()));
@@ -1588,6 +1659,47 @@ int TLSWrap::SetCACerts(SecureContext* sc) {
   // NOTE: `SSL_set_client_CA_list` takes the ownership of `list`
   SSL_set_client_CA_list(ssl_.get(), list);
   return 1;
+}
+
+// Adds the CRLs of `sc` to the trust store currently used for peer
+// certificates without modifying the current store.
+int TLSWrap::AddCRLs(SecureContext* sc) {
+#ifdef OPENSSL_IS_BORINGSSL
+  return sc->AddVerifyCRLs(ssl_.get());
+#elif NCRYPTO_USE_OPENSSL3_PROVIDER || NCRYPTO_USE_LEGACY_OPENSSL
+  SecureContext* trust = trust_context_ ? trust_context_.get() : sc_.get();
+  X509_STORE* current = verify_store_;
+  if (current == nullptr)
+    current = SSL_CTX_get_cert_store(SSL_get_SSL_CTX(ssl_.get()));
+  X509_STORE* store = sc->GetStoreWithCRLs(current, trust);
+  if (store == nullptr || SSL_set1_verify_cert_store(ssl_.get(), store) != 1)
+    return 0;
+  verify_store_ = store;
+  return 1;
+#else
+#error "Unsupported crypto backend"
+#endif
+}
+
+// Applies a context selected for this connection after it was created. A
+// context without a certificate keeps the current certificate. A `ca` it
+// configured still replaces the trust store for peer certificates, including
+// CRLs added to it before, and a `crl` configured without `ca` is added to the
+// current trust store. A context with none of them changes nothing, or fails
+// if `require_credentials` is set.
+bool TLSWrap::UseSecureContext(SecureContext* sc, bool require_credentials) {
+  const bool has_cert = SSL_CTX_get0_certificate(sc->ctx().get()) != nullptr;
+  if (!has_cert && !sc->has_own_ca() && !sc->has_own_crl())
+    return !require_credentials;
+  if (has_cert && !ssl_.setSniContext(sc->ctx())) return false;
+  if (has_cert || sc->has_own_ca()) {
+    if (SetCACerts(sc) != 1) return false;
+#ifndef OPENSSL_IS_BORINGSSL
+    trust_context_.reset(sc);
+#endif
+    return true;
+  }
+  return AddCRLs(sc) == 1;
 }
 
 #ifndef OPENSSL_NO_PSK
@@ -1614,6 +1726,7 @@ void TLSWrap::EnablePskCallback(const FunctionCallbackInfo<Value>& args) {
   ASSIGN_OR_RETURN_UNWRAP(&wrap, args.This());
   CHECK_NOT_NULL(wrap->ssl_);
 
+  wrap->flags_.psk_callback_enabled = true;
   SSL_set_psk_server_callback(wrap->ssl_.get(), PskServerCallback);
   SSL_set_psk_client_callback(wrap->ssl_.get(), PskClientCallback);
 }
@@ -1763,19 +1876,11 @@ void TLSWrap::CertCbDone(const FunctionCallbackInfo<Value>& args) {
     // Store the SNI context for later use.
     w->sni_context_ = BaseObjectPtr<SecureContext>(sc);
 
-    // An SNI context without a certificate keeps the default context's
-    // certificate, but a `ca` it configured must still replace the default
-    // trust store for client certificates. A context with neither keeps the
-    // default context's trust store.
-    const bool has_cert = SSL_CTX_get0_certificate(sc->ctx().get()) != nullptr;
-    if (has_cert || sc->has_own_ca()) {
-      if ((has_cert && !w->ssl_.setSniContext(w->sni_context_->ctx())) ||
-          !w->SetCACerts(sc)) {
-        // Not clear why sometimes we throw error, and sometimes we call
-        // onerror(). Both cause .destroy(), but onerror does a bit more.
-        unsigned long err = ERR_get_error();  // NOLINT(runtime/int)
-        return ThrowCryptoError(env, err, "CertCbDone");
-      }
+    if (!w->UseSecureContext(sc, false)) {
+      // Not clear why sometimes we throw error, and sometimes we call
+      // onerror(). Both cause .destroy(), but onerror does a bit more.
+      unsigned long err = ERR_get_error();  // NOLINT(runtime/int)
+      return ThrowCryptoError(env, err, "CertCbDone");
     }
     // setSniContext copies the cert via SSL_use_certificate which does not
     // carry over pre-compressed certificate data (comp_cert). If the new
@@ -1852,7 +1957,7 @@ void TLSWrap::SetKeyCert(const FunctionCallbackInfo<Value>& args) {
   if (cons->HasInstance(ctx)) {
     SecureContext* sc = Unwrap<SecureContext>(ctx.As<Object>());
     CHECK_NOT_NULL(sc);
-    if (!w->ssl_.setSniContext(sc->ctx()) || !w->SetCACerts(sc)) {
+    if (!w->UseSecureContext(sc, true)) {
       unsigned long err = ERR_get_error();  // NOLINT(runtime/int)
       return ThrowCryptoError(env, err, "SetKeyCert");
     }
@@ -2368,6 +2473,12 @@ void TLSWrap::Initialize(
   Isolate* isolate = env->isolate();
 
   SetMethod(context, target, "wrap", TLSWrap::Wrap);
+  SetMethod(context,
+            target,
+            "injectOpenSSLErrorForTesting",
+            InjectOpenSSLErrorForTesting);
+  SetMethodNoSideEffect(
+      context, target, "hasOpenSSLErrorForTesting", HasOpenSSLErrorForTesting);
 
   NODE_DEFINE_CONSTANT(target, HAVE_SSL_TRACE);
 
@@ -2462,6 +2573,8 @@ void TLSWrap::Initialize(
 void TLSWrap::RegisterExternalReferences(ExternalReferenceRegistry* registry) {
   registry->Register(TLSWrap::Wrap);
   registry->Register(GetWriteQueueSize);
+  registry->Register(InjectOpenSSLErrorForTesting);
+  registry->Register(HasOpenSSLErrorForTesting);
 
   registry->Register(CertCbDone);
   registry->Register(ClientHelloDone);

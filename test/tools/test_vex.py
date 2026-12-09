@@ -76,6 +76,30 @@ class GenerateVEXTest(unittest.TestCase):
           'justification': 'vulnerable_code_not_present',
       }])
 
+  def test_affected_exception(self):
+    document = generate_document([{
+        'cve': 'CVE-2099-0004',
+        'status': 'affected',
+        'action_statement': 'Waiting for an upstream fix.',
+    }], '2026-01-01T00:00:00Z')
+    statement = document['statements'][0]
+    self.assertEqual(statement['status'], 'affected')
+    self.assertEqual(statement['action_statement'], 'Waiting for an upstream fix.')
+    self.assertNotIn('justification', statement)
+
+  def test_affected_without_action_statement_error(self):
+    with self.assertRaisesRegex(ValueError, 'Invalid action statement'):
+      generate_document([{'cve': 'CVE-2099-0005', 'status': 'affected'}])
+
+  def test_affected_with_justification_error(self):
+    with self.assertRaisesRegex(ValueError, 'Affected statements must not include justification'):
+      generate_document([{
+          'cve': 'CVE-2099-0006',
+          'status': 'affected',
+          'justification': 'vulnerable_code_not_present',
+          'action_statement': 'Waiting for an upstream fix.',
+      }])
+
 
 
 if __name__ == '__main__':
