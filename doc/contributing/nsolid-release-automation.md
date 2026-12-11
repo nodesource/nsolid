@@ -39,6 +39,18 @@ other reason, the workflow fails without a conflict report; check the job log.
 The automation does not create a release tag. Release tags should still be
 created by the releaser after the proposal is reviewed.
 
+## Where the workflows run from
+
+GitHub runs `schedule` triggers only from the repository's default branch, and
+shows a `workflow_dispatch` workflow in the Actions UI only once it exists
+there. The default branch is `node-v26.x-nsolid-v6.x`, so the workflows,
+`.github/nsolid-release-lines.json` and the scripts in `tools/actions/` must be
+on that branch for the automation to run, whichever release lines it watches.
+
+By default, both workflows run the copy of the scripts and configuration on the
+default branch. Keep changes to them on that branch, and port them to the other
+release lines' branches only to keep the branches in sync.
+
 ## Supported release lines
 
 The supported lines are configured in `.github/nsolid-release-lines.json`:
