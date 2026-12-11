@@ -1,4 +1,7 @@
 #!/bin/sh
+# The inline `node -e` scripts and Markdown backticks are meant to stay
+# literal inside single quotes.
+# shellcheck disable=SC2016
 
 set -eu
 
@@ -198,7 +201,7 @@ fi
 if [ -z "$PREVIOUS_RELEASE_TAG" ]; then
   echo "::warning::No previous N|Solid release tag found for v${NODE_LINE}; the changelog lists only the merge commit"
 fi
-node tools/actions/nsolid-release-changelog.mjs "$CHANGELOG_PATH" "$RELEASE_HEADING" $PREVIOUS_RELEASE_TAG
+node tools/actions/nsolid-release-changelog.mjs "$CHANGELOG_PATH" "$RELEASE_HEADING" "$PREVIOUS_RELEASE_TAG"
 
 git add src/node_version.h "$CHANGELOG_PATH"
 git commit -m "$RELEASE_HEADING"
