@@ -17,8 +17,8 @@ async function githubRequest(path, options = {}) {
   const response = await fetch(`https://api.github.com${path}`, {
     ...options,
     headers: {
-      accept: 'application/vnd.github+json',
-      authorization: `Bearer ${token}`,
+      'accept': 'application/vnd.github+json',
+      'authorization': `Bearer ${token}`,
       'x-github-api-version': '2022-11-28',
       ...(options.headers || {}),
     },
@@ -109,7 +109,7 @@ async function fetchJsonWithTimeout(url) {
     return await response.json();
   } catch (error) {
     if (error.name === 'AbortError') {
-      throw new Error(`Timed out fetching ${url} after ${timeoutMs}ms`);
+      throw new Error(`Timed out fetching ${url} after ${timeoutMs}ms`, { cause: error });
     }
     throw error;
   } finally {
