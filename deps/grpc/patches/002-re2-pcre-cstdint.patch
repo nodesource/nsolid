@@ -1,0 +1,13 @@
+diff --git a/deps/grpc/third_party/re2/util/pcre.h b/deps/grpc/third_party/re2/util/pcre.h
+index 896b0bdf893..661c85cbd67 100644
+--- a/deps/grpc/third_party/re2/util/pcre.h
++++ b/deps/grpc/third_party/re2/util/pcre.h
+@@ -161,6 +161,8 @@
+ //         Octal(&a), Hex(&b), CRadix(&c), CRadix(&d));
+ // will leave 64 in a, b, c, and d.
+ 
++#include <cstdint>
++
+ #include "util/util.h"
+ #include "re2/stringpiece.h"
+ 

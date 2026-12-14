@@ -86,9 +86,19 @@ done
 echo "Copying existing gyp files"
 cp "$DEPS_DIR/grpc/grpc.gyp" "$WORKSPACE/grpc"
 
+echo "Copying N|Solid patches"
+cp "$DEPS_DIR/grpc/apply-patches.sh" "$WORKSPACE/grpc"
+cp -R "$DEPS_DIR/grpc/patches" "$WORKSPACE/grpc"
+
 echo "Replacing existing grpc"
 rm -rf "$DEPS_DIR/grpc"
 mv "$WORKSPACE/grpc" "$DEPS_DIR/"
+
+echo "Applying N|Solid patches"
+for patch in "$DEPS_DIR"/grpc/patches/*.patch; do
+  [ -f "$patch" ] || continue
+  git -C "$BASE_DIR" apply "$patch"
+done
 
 # Update the version number on maintaining-dependencies.md
 # and print the new version as the last line of the script as we need
