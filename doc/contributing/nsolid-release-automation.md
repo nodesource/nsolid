@@ -57,7 +57,7 @@ The supported lines are configured in `.github/nsolid-release-lines.json`:
 
 ```json
 {
-  "nodeReleaseLines": [22, 24]
+  "nodeReleaseLines": [22, 24, 26]
 }
 ```
 
@@ -77,8 +77,8 @@ When N|Solid starts supporting a new Node.js release line:
    `doc/changelogs/NSOLID_CHANGELOG_V6_NODE_V<line>.md`.
 5. Run the workflow manually once for that line.
 
-For example, to add Node.js v26 support, add `26` to the JSON file and add
-`'26'` to the workflow options.
+For example, to add Node.js v28 support, add `28` to the JSON file and add
+`'28'` to the workflow options.
 
 ## Remove a release line
 
