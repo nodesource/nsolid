@@ -130,6 +130,8 @@ class GrpcAgent: public std::enable_shared_from_this<GrpcAgent>,
   const GrpcMetadata& rpc_metadata() const { return rpc_metadata_; }
 
  private:
+  friend class GrpcAgentTest;
+
   struct CommandRequestStor {
     grpcagent::CommandRequest request;
   };
