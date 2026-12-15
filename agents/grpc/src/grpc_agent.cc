@@ -1074,7 +1074,8 @@ void GrpcAgent::env_deletion_cb_(SharedEnvInst envinst,
     agent->thr_metrics_cache_.insert_or_assign(thread_id, std::move(stor));
   }
 
-  if (metrics.empty()) return;
+  // Not connected: the thread metrics cache above is still kept up to date.
+  if (metrics.empty() || agent->metrics_exporter_ == nullptr) return;
   data.scope_metric_data_ =
       std::vector<ScopeMetrics>{{otlp::GetScope(), std::move(metrics)}};
   auto result = agent->metrics_exporter_->Export(data);
@@ -1459,6 +1460,10 @@ void GrpcAgent::do_stop() {
 }
 
 void GrpcAgent::got_spans(const SpanVector& spans) {
+  if (trace_exporter_ == nullptr) {
+    return;
+  }
+
   // The recordables point to the resource: keep it alive until the export.
   auto resource = otlp::GetResource();
   UniqRecordables recordables;
@@ -1515,6 +1520,11 @@ void GrpcAgent::got_asset_done_msg() {
 
 
 void GrpcAgent::got_blocked_loop(BlockedLoopStor&& stor) {
+  // Not connected: no gRPC stub is available.
+  if (nsolid_service_stub_ == nullptr) {
+    return;
+  }
+
   if (stor.blocked) {
     send_blocked_loop_event(std::move(stor));
   } else {
@@ -1527,6 +1537,13 @@ void GrpcAgent::got_logs() {
   auto resource = otlp::GetResource();
   std::vector<std::unique_ptr<LogsRecordable>> recordables;
   LogInfoStor stor;
+  if (log_exporter_ == nullptr) {
+    // Not connected: drop the queued logs.
+    std::queue<LogInfoStor> dropped;
+    log_msg_q_.swap(dropped);
+    return;
+  }
+
   while (log_msg_q_.dequeue(stor)) {
     auto recordable = log_exporter_->MakeRecordable();
     otlp::fill_log_recordable(recordable.get(), stor.info, *resource);
@@ -1549,8 +1566,10 @@ void GrpcAgent::got_proc_metrics() {
   data.resource_ = resource.get();
   data.scope_metric_data_ =
     std::vector<ScopeMetrics>{{otlp::GetScope(), metrics}};
-  auto result = metrics_exporter_->Export(data);
-  Debug("# ProcessMetrics Exported. Result: %d\n", static_cast<int>(result));
+  if (metrics_exporter_ != nullptr) {
+    auto result = metrics_exporter_->Export(data);
+    Debug("# ProcessMetrics Exported. Result: %d\n", static_cast<int>(result));
+  }
   proc_prev_stor_ = stor;
 }
 
@@ -1704,7 +1723,11 @@ void GrpcAgent::got_continuous_profile(
         stor.status,
         thread_id);
 
+  auto it = cont_profile_stor_map_.find(thread_id);
   if (stor.status < 0) {
+    if (it != cont_profile_stor_map_.end() && it->second.stream == nullptr) {
+      cont_profile_stor_map_.erase(it);
+    }
     // Log error but don't send error message back for continuous profiles
     auto error = translate_error(stor.status);
     Debug("Continuous profile error: %d\n", static_cast<int>(error));
@@ -1712,14 +1735,16 @@ void GrpcAgent::got_continuous_profile(
   }
 
   // Look if entry in cont_profile_stor_map_. If not create one
-  auto it = cont_profile_stor_map_.find(thread_id);
   if (it == cont_profile_stor_map_.end()) {
-    // Create a new stream for the continuous profile
-    AssetStream* stream = new AssetStream(nsolid_service_stub_.get(),
-                                          AssetStor{stor.type, thread_id},
-                                          weak_from_this(),
-                                          rpc_metadata(),
-                                          EXPORT_CONTINUOUS_PROFILE);
+    // Keep a null-stream entry until completion, even if a connection returns.
+    AssetStream* stream = nullptr;
+    if (nsolid_service_stub_ != nullptr) {
+      stream = new AssetStream(nsolid_service_stub_.get(),
+                               AssetStor{stor.type, thread_id},
+                               weak_from_this(),
+                               rpc_metadata(),
+                               EXPORT_CONTINUOUS_PROFILE);
+    }
     it = cont_profile_stor_map_.emplace(thread_id, ProfileStor{
       utils::generate_unique_id(),
       stream,
@@ -1734,8 +1759,8 @@ void GrpcAgent::got_continuous_profile(
   // Check if the profile is complete
   bool profileStreamComplete = stor.profile.length() == 0;
 
-  // The profile's stream ended early (see got_asset_done_msg()): drop the rest
-  // of this profile, and send the next one on a new stream.
+  // No connection, or the stream ended early: drop the rest of this profile
+  // and send the next one on a new stream.
   if (stream == nullptr) {
     if (profileStreamComplete) {
       cont_profile_stor_map_.erase(it);
@@ -1812,6 +1837,10 @@ void GrpcAgent::got_continuous_profile(
 }
 
 void GrpcAgent::handle_command_request(CommandRequestStor&& req) {
+  if (nsolid_service_stub_ == nullptr) {
+    return;
+  }
+
   const grpcagent::CommandRequest& request = req.request;
   DebugProtobufMsg("[in] ", request);
   command_stream_->Write(grpcagent::CommandResponse());
@@ -2417,13 +2446,21 @@ ErrorType GrpcAgent::do_start_prof_end(ErrorType err,
                                        ProfileOptions&& opts) {
   uint64_t thread_id =
     std::visit([](auto&& opt) { return opt.thread_id; }, opts);
-  auto stream = new AssetStream(nsolid_service_stub_.get(),
-                                AssetStor{type, thread_id},
-                                weak_from_this(),
-                                rpc_metadata(),
-                                EXPORT_ASSET);
+  // Not connected: there's nowhere to upload the asset.
+  // A started profile still runs and got_profile() drops it.
+  AssetStream* stream = nullptr;
+  if (nsolid_service_stub_ != nullptr) {
+    stream = new AssetStream(nsolid_service_stub_.get(),
+                             AssetStor{type, thread_id},
+                             weak_from_this(),
+                             rpc_metadata(),
+                             EXPORT_ASSET);
+  }
+
   if (err != ErrorType::ESuccess) {
-    send_asset_error(type, req_id, std::move(opts), stream, err);
+    if (stream != nullptr) {
+      send_asset_error(type, req_id, std::move(opts), stream, err);
+    }
     return err;
   }
 
