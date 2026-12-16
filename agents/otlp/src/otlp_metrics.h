@@ -34,12 +34,11 @@ class OTLPMetrics final: public MetricsExporter {
     OPENTELEMETRY_NAMESPACE::sdk::instrumentationscope::InstrumentationScope*,
     const std::string& cacert);
   explicit OTLPMetrics(
-    uv_loop_t* loop,
-    const std::string& url,
-    const std::string& key,
-    bool is_http,
-    OPENTELEMETRY_NAMESPACE::sdk::instrumentationscope::InstrumentationScope*,
-    const std::string& cacert);
+      uv_loop_t* loop,
+      const std::string& url,
+      bool is_http,
+      OPENTELEMETRY_NAMESPACE::sdk::instrumentationscope::InstrumentationScope*,
+      const std::string& cacert);
 
   virtual ~OTLPMetrics();
 
@@ -53,9 +52,7 @@ class OTLPMetrics final: public MetricsExporter {
   std::unique_ptr<OPENTELEMETRY_NAMESPACE::sdk::metrics::PushMetricExporter>
     otlp_metric_exporter_;
   OPENTELEMETRY_NAMESPACE::sdk::instrumentationscope::InstrumentationScope*
-    scope_;
-  std::string key_;
-  std::string url_;
+      scope_;
 };
 
 }  // namespace otlp
