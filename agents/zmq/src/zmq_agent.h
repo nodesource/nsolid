@@ -445,6 +445,10 @@ class ZmqAgent {
 
   int start_heap_snapshot_from_js(const nlohmann::json& message);
 
+  // Tests only: defer queued start notifications.
+  static void DeferProfileRegistrationForTesting();
+  static void DeferProfileRegistrationForTesting(bool defer);
+
   std::string status() const;
 
   void status_cb(void(*)(const std::string&));
