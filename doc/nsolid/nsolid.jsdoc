@@ -6,7 +6,7 @@
  */
 
 /**
-  * The custom command function implementing the command.
+  * Callback called when license information changes.
   * @callback OnLicenseHandler
   * @param {LicenseHandlerData} data
   */
@@ -128,6 +128,12 @@
  * heap snapshots and heap profiles. Set false to allow them again.
  * @property {string|number} grpc - The N|Solid Console gRPC endpoint.
  * @property {string} saas - The SaaS token used by the gRPC agent.
+ * @property {string} otlp - Set to 'otlp' to use a standard OTLP endpoint.
+ * The 'datadog', 'dynatrace' and 'newrelic' exporters were removed in 7.0;
+ * their settings are ignored with a migration warning.
+ * @property {Object|string} otlpConfig - OTLP endpoint configuration, as an
+ * object or JSON string with url and an optional protocol ('http' or 'grpc',
+ * default 'http'). Omit it to use OTEL_EXPORTER_OTLP_* environment settings.
  * @property {string} env - Overrides the NODE_ENV variable. Defaults to 'prod'.
  * @property {string} hostname - The hostname the N\|Solid process is running
  * on (overrides system-determined hostname).
@@ -151,13 +157,13 @@
  * @property {Array<string>} tracingModulesBlacklist - The list of modules that
  * aren't going to be generating traces event thought tracingEnabled is set.
  * @property {boolean} sourceCodeEnabled - Allow remote `source_code` commands.
- * Defaults to false. Enable it through NSOLID_SOURCE_CODE_ENABLED, the
- * package.json nsolid.sourceCodeEnabled setting, configuration, or Console
- * reconfigure. Like other boolean options, the strings 0 and false disable
+ * Defaults to false. A Console administrator can enable source reads through
+ * Console reconfiguration. Explicit local opt-ins are also supported through
+ * NSOLID_SOURCE_CODE_ENABLED, package.json nsolid.sourceCodeEnabled, or
+ * nsolid.start(). Like other boolean options, the strings 0 and false disable
  * reads; any other nonempty string enables them. Empty or invalid values
  * fall back to the next configuration source or preserve the current value.
- * Upgrading disables existing Console source views until explicitly enabled;
- * set NSOLID_SOURCE_CODE_ENABLED=1 to restore them.
+ * Upgrading disables existing Console source views until explicitly enabled.
  * @example
  * {
  *  app: 'application name',

@@ -812,6 +812,9 @@ are ignored without discarding valid properties in the same update.
 .Ss Removed in 7.0
 The ZeroMQ agent, its configuration options, and the nsolid.zmq API have been removed.
 Use NSOLID_GRPC or NSOLID_SAAS to connect to the N|Solid Console.
+Removed settings include NSOLID_COMMAND, NSOLID_COMMAND_REMOTE,
+NSOLID_DATA, NSOLID_DATA_REMOTE, NSOLID_BULK, NSOLID_BULK_REMOTE,
+NSOLID_PUBKEY, NSOLID_STORAGE_PUBKEY and NSOLID_DISABLE_IPV6.
 Profiling and snapshots now use the gRPC agent.
 Removed ZeroMQ settings are ignored and produce a one-time startup warning naming the settings.
 If both NSOLID_COMMAND and NSOLID_SAAS are set, NSOLID_SAAS now takes effect.
@@ -821,8 +824,35 @@ A leftover NSOLID_SAAS token is sent to the on-premises NSOLID_GRPC address and 
 The StatsD agent, its configuration options, and the nsolid.statsd API have been removed.
 Local StatsD settings are ignored and produce a one-time warning naming the settings.
 StatsD fields in remote reconfiguration requests are ignored.
-Use NSOLID_OTLP to export metrics through the OTLP agent to supported collectors.
+Remove NSOLID_STATSD, NSOLID_STATSD_BUCKET and NSOLID_STATSD_TAGS,
+and the statsd, statsdBucket and statsdTags configuration properties.
+Use NSOLID_OTLP=otlp to export metrics through a standard OTLP endpoint.
 Use NSOLID_GRPC or NSOLID_SAAS to connect to the N|Solid Console.
+.Pp
+Application-defined custom commands are removed, including nsolid.on(),
+the custom request return/throw handlers and the C++ CustomCommand API.
+Remove custom command registrations and callers when upgrading.
+Built-in Console commands, including profiling, snapshots and configuration
+updates, remain available through the gRPC agent. The C++ RunCommand API
+for scheduling callbacks is retained.
+.Pp
+The dedicated Datadog, Dynatrace and New Relic exporters are removed.
+Their exporter selections and endpoint settings are ignored with a one-time
+migration warning. Use NSOLID_OTLP=otlp with an OTLP collector or a vendor's
+standard OTLP endpoint over HTTP or gRPC instead.
+Replace the old vendor configuration with NSOLID_OTLP_CONFIG or the
+OTEL_EXPORTER_OTLP_* environment settings described below.
+.Pp
+These removals apply to N|Solid 7.x. N|Solid 6.x retains the old APIs with
+security and bug fixes while Console 6 compatibility is maintained.
+.
+.Ss Source code access in 7.0
+Remote source_code requests are disabled by default (sourceCodeEnabled=false).
+A Console administrator must explicitly enable source reads through Console
+configuration for processes that need source views.
+Existing Console source views remain unavailable after upgrading until enabled.
+Explicit local opt-ins through NSOLID_SOURCE_CODE_ENABLED, package.json or
+nsolid.start() are also supported.
 .
 .Ss Configuring N|Solid using environment variables
 .Bl -tag -width 6n
@@ -965,10 +995,13 @@ configure a standard OTLP endpoint with \fBNSOLID_OTLP_CONFIG\fR instead.
 .
 .It Ev NSOLID_OTLP_CONFIG Ar config
 Specify the configuration for the OTLP endpoint defined in \fBNSOLID_OTLP\fR.
+Use a JSON object with a \fBurl\fR and an optional \fBprotocol\fR:
+\fBhttp\fR (the default) or \fBgrpc\fR.
+Omit NSOLID_OTLP_CONFIG to use OTEL_EXPORTER_OTLP_* endpoint and protocol settings.
 .
 .It Ev NSOLID_SOURCE_CODE_ENABLED
 Allow remote source code reads from the Console. Disabled by default.
-This can be enabled dynamically from the Console.
+A Console administrator can enable source reads dynamically through Console configuration.
 .
 .It Ev NSOLID_TRACING_ENABLED
 Enable tracing generation. By default \fBhttp\fR and \fBdns\fR spans are automatically generated. They can be disabled by using \fBNSOLID_TRACING_MODULES_BLACKLIST\fR. This option can be enabled dynamically from the Console.
