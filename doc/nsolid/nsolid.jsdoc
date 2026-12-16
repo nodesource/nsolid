@@ -1,32 +1,4 @@
 /**
- * @callback CustomCommandRequestReturn
- * @param {Object} value
- */
-
-/**
- * @callback CustomCommandRequestThrow
- * @param {Object} error
- */
-
-/**
- * @typedef {Object} CustomCommandRequest
- * @property {Object} value - An optional piece of data sent with the command,
- * using the nsolid-cli parameter --data.
- * @property {CustomCommandRequestReturn} return - The function to call when you
- * are ready to return the result of this command. The N|Solid Agent will reply
- * with the value passed as a parameter.
- * @property {CustomCommandRequestThrow} throw - A function to call if an error
- * is encountered. The N|Solid Agent will reply with the error passed as a
- * parameter.
- */
-
-/**
-  * The custom command function implementing the command.
-  * @callback CustomCommandHandler
-  * @param {CustomCommandRequest} request
-  */
-
-/**
  * @typedef {Object} LicenseHandlerData
  * @property {bolean} license - Whether the runtime is licensed.
  * @property {integer} expires - I case it's licensed, when the license expires
