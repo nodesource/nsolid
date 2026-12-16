@@ -899,13 +899,15 @@ void ZmqAgent::got_env_metrics(const ThreadMetrics::MetricsStor& stor) {
              PROCESS_METRICS_MSG
 #define V(Type, CName, JSName, MType, Unit) \
             , proc_stor.CName
-NSOLID_PROCESS_METRICS_NUMBERS(V)
+                 NSOLID_PROCESS_METRICS_NUMBERS(V)
 #undef V
-#define V(Type, CName, JSName, MType, Unit) \
-            , json(proc_stor.CName).dump().c_str()
-NSOLID_PROCESS_METRICS_STRINGS(V)
+#define V(Type, CName, JSName, MType, Unit)                                    \
+  , json(proc_stor.CName)                                                      \
+        .dump(-1, ' ', false, json::error_handler_t::replace)                  \
+        .c_str()
+                     NSOLID_PROCESS_METRICS_STRINGS(V)
 #undef V
-);
+    );
     std::string body = "{\"processMetrics\":";
     body += msg_buf_;
     body += ",\"threadMetrics\":[";
