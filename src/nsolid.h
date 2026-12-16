@@ -256,13 +256,7 @@ using ns_error_tp = std::tuple<std::string, std::string>;
 namespace internal {
 
 using queue_callback_proxy_sig = void(*)(void*);
-using run_command_proxy_sig = void(*)(SharedEnvInst, void*);
-using custom_command_proxy_sig = void(*)(std::string,
-                                         std::string,
-                                         int,
-                                         std::pair<bool, std::string>,
-                                         std::pair<bool, std::string>,
-                                         void*);
+using run_command_proxy_sig = void (*)(SharedEnvInst, void*);
 using on_block_loop_hook_proxy_sig = void(*)(SharedEnvInst,
                                              std::string,
                                              void*);
@@ -279,13 +273,6 @@ template <typename G>
 void queue_callback_proxy_(void*);
 template <typename G>
 void run_command_proxy_(SharedEnvInst, void*);
-template <typename G>
-void custom_command_proxy_(std::string,
-                           std::string,
-                           int,
-                           std::pair<bool, std::string>,
-                           std::pair<bool, std::string>,
-                           void*);
 template <typename G>
 void at_exit_hook_proxy_(bool, bool, void*);
 template <typename G>
@@ -307,14 +294,9 @@ void delete_proxy_(void* g);
 NODE_EXTERN int queue_callback_(void*, queue_callback_proxy_sig);
 NODE_EXTERN int queue_callback_(uint64_t, void*, queue_callback_proxy_sig);
 NODE_EXTERN int run_command_(SharedEnvInst,
-                             CommandType, void*,
+                             CommandType,
+                             void*,
                              run_command_proxy_sig);
-NODE_EXTERN int custom_command_(SharedEnvInst,
-                                std::string,
-                                std::string,
-                                std::string,
-                                void*,
-                                custom_command_proxy_sig);
 NODE_EXTERN int at_exit_hook_(void*, at_exit_hook_proxy_sig, deleter_sig);
 NODE_EXTERN void on_block_loop_hook_(uint64_t,
                                      void*,
@@ -511,35 +493,6 @@ NODE_EXTERN int RunCommand(SharedEnvInst envinst,
                            CommandType type,
                            Cb&& cb,
                            Data&&... data);
-
-/**
- * @brief Run a custom JS command that has been registered with the NSolid JS
- * API. The callback runs after completion of the JS command on the NSolid
- * thread with the results of the command.
- *
- * @param envinst SharedEnvInst of the thread run the command in.
- * @param req_id
- * @param command
- * @param args
- * @param cb hook function with the following signature:
- * `cb(std::string req_id,
- *     std::string command,
- *     int status,
- *     std::pair<bool, std::string> error,
- *     std::pair<bool, std::string> value,
- *     ...Data)`
- * @param data variable number of arguments to be propagated to the callback.
- * @return NSOLID_E_SUCCESS in case of success or a different NSOLID_E_
- * error value otherwise.
- *
- */
-template <typename Cb, typename... Data>
-NODE_EXTERN int CustomCommand(SharedEnvInst envinst,
-                              std::string req_id,
-                              std::string command,
-                              std::string args,
-                              Cb&& cb,
-                              Data&&... data);
 
 /**
  * @brief Call the callback when the process begins shutting down. It will
@@ -1443,49 +1396,6 @@ int RunCommand(SharedEnvInst envinst,
   return 0;
 }
 
-
-template <typename Cb, typename... Data>
-int CustomCommand(SharedEnvInst envinst,
-                  std::string req_id,
-                  std::string command,
-                  std::string args,
-                  Cb&& cb,
-                  Data&&... data) {
-  using std::placeholders::_1;
-  using std::placeholders::_2;
-  using std::placeholders::_3;
-  using std::placeholders::_4;
-  using std::placeholders::_5;
-  using UserData = decltype(std::bind(
-        std::forward<Cb>(cb), _1, _2, _3, _4, _5, std::forward<Data>(data)...));
-
-  // _1 - std::string req_id
-  // _2 - std::string command
-  // _3 - int status
-  // _4 - std::pair<bool, std::string> error
-  // _5 - std::pair<bool, std::string> value
-  UserData* user_data = new (std::nothrow) UserData(std::bind(
-      std::forward<Cb>(cb), _1, _2, _3, _4, _5, std::forward<Data>(data)...));
-
-  if (user_data == nullptr) {
-    return UV_ENOMEM;
-  }
-
-  int er = internal::custom_command_(envinst,
-                                     req_id,
-                                     command,
-                                     args,
-                                     user_data,
-                                     internal::custom_command_proxy_<UserData>);
-
-  if (er) {
-    delete user_data;
-  }
-
-  return er;
-}
-
-
 template <typename Cb, typename... Data>
 int AtExitHook(Cb&& cb, Data&&... data) {
   using std::placeholders::_1;
@@ -1658,17 +1568,6 @@ void queue_callback_proxy_(void* data) {
 template <typename G>
 void run_command_proxy_(SharedEnvInst envinst, void* data) {
   (*static_cast<G*>(data))(envinst);
-  delete static_cast<G*>(data);
-}
-
-template <typename G>
-void custom_command_proxy_(std::string req_id,
-                           std::string command,
-                           int status,
-                           std::pair<bool, std::string> error,
-                           std::pair<bool, std::string> value,
-                           void* data) {
-  (*static_cast<G*>(data))(req_id, command, status, error, value);
   delete static_cast<G*>(data);
 }
 
