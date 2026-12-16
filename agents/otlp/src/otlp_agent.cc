@@ -2,24 +2,22 @@
 // will be a compilation error because of abseil.
 // Refs: https://github.com/open-telemetry/opentelemetry-cpp/blob/32cd66b62333e84aa8e92a4447e0aa667b6735e5/examples/otlp/README.md#additional-notes-regarding-abseil-library
 #include "opentelemetry/exporters/otlp/otlp_grpc_exporter.h"
-#include "otlp_agent.h"
-#include "otlp_common.h"
-#include "nsolid/nsolid_api.h"
-#include "env-inl.h"
+
+#include "../../src/root_certs.h"
+#include "../../src/span_collector.h"
 #include "debug_utils-inl.h"
-#include "datadog_metrics.h"
-#include "dynatrace_metrics.h"
-#include "newrelic_metrics.h"
+#include "env-inl.h"
+#include "nsolid/nsolid_api.h"
 #include "nsolid/nsolid_util.h"
-#include "otlp_metrics.h"
-#include "opentelemetry/semconv/incubating/service_attributes.h"
-#include "opentelemetry/sdk/trace/recordable.h"
 #include "opentelemetry/exporters/otlp/otlp_environment.h"
 #include "opentelemetry/exporters/otlp/otlp_http_exporter.h"
 #include "opentelemetry/ext/http/client/curl/http_client_curl.h"
+#include "opentelemetry/sdk/trace/recordable.h"
+#include "opentelemetry/semconv/incubating/service_attributes.h"
 #include "opentelemetry/trace/propagation/detail/hex.h"
-#include "../../src/root_certs.h"
-#include "../../src/span_collector.h"
+#include "otlp_agent.h"
+#include "otlp_common.h"
+#include "otlp_metrics.h"
 
 using nlohmann::json;
 
@@ -166,11 +164,6 @@ int OTLPAgent::stop() {
 }
 
 using string_vector = std::vector<std::string>;
-static string_vector apm_fields({ "/datadog",
-                                  "/dynatrace",
-                                  "/newrelic",
-                                  "/otlp" });
-
 static string_vector metrics_fields({ "/interval",
                                       "/pauseMetrics" });
 
@@ -483,98 +476,6 @@ void OTLPAgent::got_thr_metrics() {
   ASSERT_EQ(0, uv_async_send(&agent->metrics_msg_));
 }
 
-
-void OTLPAgent::config_datadog(const json& config) {
-  std::string url;
-  std::string metrics_url;
-  auto it = config.find("zone");
-  ASSERT(it != config.end());
-  std::string zone = *it;
-  if (zone == "eu") {
-    metrics_url += "https://api.datadoghq.eu/api/v1/series";
-  } else {  // zone == "us"
-    metrics_url += "https://api.datadoghq.com/api/v1/series";
-  }
-
-  it = config.find("key");
-  ASSERT(it != config.end());
-  std::string key = *it;
-  exporter::otlp::OtlpHttpExporterOptions opts;
-  it = config.find("url");
-  ASSERT(it != config.end());
-  opts.url = it->get<std::string>() + "/v1/traces";
-  setup_trace_otlp_exporter(opts);
-  metrics_exporter_.reset(new DatadogMetrics(&loop_, metrics_url, key));
-}
-
-
-void OTLPAgent::config_dynatrace(const json& config) {
-  auto it = config.find("site");
-  ASSERT(it != config.end());
-  std::string url = std::string("https://") +
-                    it->get<std::string>() +
-                    std::string(".live.dynatrace.com");
-  it = config.find("token");
-  ASSERT(it != config.end());
-  std::string auth_header = std::string("Api-Token ") + it->get<std::string>();
-  exporter::otlp::OtlpHttpExporterOptions opts;
-  opts.url = url + "/api/v2/otlp/v1/traces";
-  opts.http_headers.insert(std::make_pair("Authorization",
-                                          auth_header.c_str()));
-  setup_trace_otlp_exporter(opts);
-  metrics_exporter_.reset(new DynatraceMetrics(&loop_, url, auth_header));
-}
-
-
-void OTLPAgent::config_endpoint(const std::string& type,
-                                const json& config) {
-  if (type == "datadog") {
-    config_datadog(config);
-    return;
-  }
-
-  if (type == "dynatrace") {
-    config_dynatrace(config);
-    return;
-  }
-
-  if (type == "newrelic") {
-    config_newrelic(config);
-    return;
-  }
-
-  if (type == "otlp") {
-    config_otlp_endpoint(config);
-    return;
-  }
-}
-
-
-void OTLPAgent::config_newrelic(const json& config) {
-  std::string url;
-  std::string metrics_url;
-  auto it = config.find("zone");
-  ASSERT(it != config.end());
-  std::string zone = *it;
-  if (zone == "eu") {
-    url += "https://otlp.eu01.nr-data.net:4318";
-    metrics_url += "https://metric-api.eu.newrelic.com/metric/v1";
-  } else {  // zone == "us"
-    url += "https://otlp.nr-data.net:4318";
-    metrics_url += "https://metric-api.newrelic.com/metric/v1";
-  }
-
-  it = config.find("key");
-  ASSERT(it != config.end());
-  std::string key = *it;
-  exporter::otlp::OtlpHttpExporterOptions opts;
-  opts.url = url + "/v1/traces";
-  opts.http_headers.insert(std::make_pair("api-key", key.c_str()));
-  setup_trace_otlp_exporter(opts);
-  metrics_exporter_.reset(new NewRelicMetrics(&loop_, metrics_url, key));
-}
-
-
 void OTLPAgent::config_otlp_agent(const json& config) {
   auto it = config.find("otlp");
   if (it != config.end()) {
@@ -584,7 +485,9 @@ void OTLPAgent::config_otlp_agent(const json& config) {
     std::string type = *it;
     it = config.find("otlpConfig");
     const nlohmann::json otlp = it == config.end() ? json::object() : *it;
-    config_endpoint(type, otlp);
+    if (type == "otlp") {
+      config_otlp_endpoint(otlp);
+    }
   } else {
     // Keep the configuration loop alive for a queued enable.
     Debug("No otlp agent configuration. Exporters disabled\n");

@@ -86,15 +86,6 @@ class OTLPAgent {
 
   void do_stop();
 
-  void config_datadog(const nlohmann::json& config);
-
-  void config_dynatrace(const nlohmann::json& config);
-
-  void config_endpoint(const std::string& type,
-                       const nlohmann::json& config);
-
-  void config_newrelic(const nlohmann::json& config);
-
   void config_otlp_agent(const nlohmann::json& config);
 
   void config_otlp_endpoint(const nlohmann::json& config);
