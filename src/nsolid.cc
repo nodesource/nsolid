@@ -630,19 +630,6 @@ int run_command_(SharedEnvInst envinst,
   return EnvInst::RunCommand(envinst, proxy, data, type);
 }
 
-
-int custom_command_(SharedEnvInst envinst,
-                    std::string req_id,
-                    std::string command,
-                    std::string args,
-                    void* data,
-                    custom_command_proxy_sig proxy) {
-  if (envinst == nullptr)
-    return UV_ESRCH;
-  return envinst->CustomCommand(req_id, command, args, proxy, data);
-}
-
-
 int at_exit_hook_(void* data,
                   at_exit_hook_proxy_sig proxy,
                   deleter_sig deleter) {

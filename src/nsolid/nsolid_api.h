@@ -121,15 +121,7 @@ class EnvInst {
 
   struct CmdQueueStor;
   using user_cb_sig = void(*)(SharedEnvInst, void*);
-  using voided_cb_sig = void(*)(CmdQueueStor*);
-  using optional_string = std::pair<bool, std::string>;
-  using custom_command_cb_sig = void(*)(std::string,
-                                        std::string,
-                                        int status,
-                                        optional_string,
-                                        optional_string,
-                                        void*);
-
+  using voided_cb_sig = void (*)(CmdQueueStor*);
   enum JSMetricsFields {
 #define V(Name)                                                                \
     Name,
@@ -143,20 +135,6 @@ class EnvInst {
     user_cb_sig cb;
     void* data;
   };
-
-  struct CustomCommandStor {
-    std::string command;
-    std::string args;
-    custom_command_cb_sig cb;
-    void* data;
-  };
-
-  struct CustomCommandGlobalReq {
-    std::string req_id;
-    v8::Global<v8::Object> request;
-  };
-
-  using custom_command_stor_map = std::map<std::string, CustomCommandStor>;
 
   class Scope {
    public:
@@ -190,22 +168,6 @@ class EnvInst {
                         user_cb_sig cb,
                         void* data,
                         CommandType type);
-
-  /*
-   * It sends a custom command to the runtime
-   * @param req_id - unique identifier of the command
-   * @param command
-   * @param args - command arguments in JSON stringified format.
-   */
-  int CustomCommand(std::string req_id,
-                    std::string command,
-                    std::string args,
-                    custom_command_cb_sig cb,
-                    void* data);
-
-  int CustomCommandResponse(const std::string& req_id,
-                            const char* value,
-                            bool is_return);
 
   void PushClientBucket(double value, HttpDatapointAttrs&& attrs);
   void PushServerBucket(double value, HttpDatapointAttrs&& attrs);
@@ -254,9 +216,6 @@ class EnvInst {
   static EnvInst* GetEnvLocalInst(v8::Isolate* isolate);
 
   static SharedEnvInst Create(Environment* env);
-
-  static void CustomCommandReqWeakCallback(
-    const v8::WeakCallbackInfo<EnvInst::CustomCommandGlobalReq>&);
 
   inline Environment* env() const;
   constexpr v8::Isolate* isolate() const;
@@ -323,9 +282,6 @@ class EnvInst {
                                  void* data);
   static void close_nsolid_loader_(void* ptr);
   static void run_nsolid_loader_(nsuv::ns_timer* handle, Environment* env);
-
-  static void custom_command_(SharedEnvInst envinst_sp,
-                              const std::string req_id);
 
   void add_metric_datapoint_(MetricType type,
                              double value,
@@ -409,9 +365,6 @@ class EnvInst {
   uint64_t histogram_window_end_ms_ = 0;
 
   nsuv::ns_mutex scope_lock_;
-
-  custom_command_stor_map custom_command_stor_map_;
-  nsuv::ns_mutex custom_command_stor_map_lock_;
 
   std::string thread_name_;
   uint32_t trace_flags_;
