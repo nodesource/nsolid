@@ -2,6 +2,18 @@
 
 <!--lint disable maximum-line-length no-literal-urls prohibited-strings-->
 
+## 2026-12-17, Version 26.15.1-nsolid-v6.3.12 'Lithium'
+
+### Commits
+
+* \[[`24428b7f2f`](https://github.com/nodesource/nsolid/commit/24428b7f2f)] - Merge tag 'v26.15.1' into node-v26.15.1-nsolid-v6.3.12-release (Santiago Gimeno)
+* \[[`bd373d99e2`](https://github.com/nodesource/nsolid/commit/bd373d99e2)] - **agents**: handle grpc without a connection (Santiago Gimeno) [#763](https://github.com/nodesource/nsolid/pull/763)
+* \[[`a619e81183`](https://github.com/nodesource/nsolid/commit/a619e81183)] - **agents**: keep OTLP configuration alive on disable (Santiago Gimeno) [#746](https://github.com/nodesource/nsolid/pull/746)
+* \[[`306fe700e1`](https://github.com/nodesource/nsolid/commit/306fe700e1)] - **deps**: update protobuf to v37.0 (Santiago Gimeno) [#757](https://github.com/nodesource/nsolid/pull/757)
+* \[[`be2da37e1b`](https://github.com/nodesource/nsolid/commit/be2da37e1b)] - **deps**: update libcurl to 8.24.0 (Santiago Gimeno) [#756](https://github.com/nodesource/nsolid/pull/756)
+* \[[`aedc10e08e`](https://github.com/nodesource/nsolid/commit/aedc10e08e)] - **lib**: preserve HTTP2 END\_STREAM with tracing (Santiago Gimeno) [#761](https://github.com/nodesource/nsolid/pull/761)
+* \[[`2f8860dfb2`](https://github.com/nodesource/nsolid/commit/2f8860dfb2)] - **test**: read resumed zmq metrics from the agent bus (Bryce Baril) [#755](https://github.com/nodesource/nsolid/pull/755)
+
 ## 2026-12-09, Version 26.15.0-nsolid-v6.3.11 'Lithium'
 
 ### Commits
