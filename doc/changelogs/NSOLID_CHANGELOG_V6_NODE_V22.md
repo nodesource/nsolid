@@ -2,7 +2,18 @@
 
 <!--lint disable maximum-line-length no-literal-urls prohibited-strings-->
 
-## 2026-09-12, Version 22.24.0-nsolid-v6.3.11 'Jod'
+## 2026-12-17, Version 22.24.0-nsolid-v6.3.12 'Jod'
+
+### Commits
+
+* \[[`9030ea6a12`](https://github.com/nodesource/nsolid/commit/9030ea6a12)] - **agents**: handle grpc without a connection (Santiago Gimeno) [#763](https://github.com/nodesource/nsolid/pull/763)
+* \[[`090d218073`](https://github.com/nodesource/nsolid/commit/090d218073)] - **agents**: keep OTLP configuration alive on disable (Santiago Gimeno) [#746](https://github.com/nodesource/nsolid/pull/746)
+* \[[`8c2abf34e0`](https://github.com/nodesource/nsolid/commit/8c2abf34e0)] - **deps**: update protobuf to v37.0 (Santiago Gimeno) [#757](https://github.com/nodesource/nsolid/pull/757)
+* \[[`7b6997f1f3`](https://github.com/nodesource/nsolid/commit/7b6997f1f3)] - **deps**: update libcurl to 8.24.0 (Santiago Gimeno) [#756](https://github.com/nodesource/nsolid/pull/756)
+* \[[`f82ead0e55`](https://github.com/nodesource/nsolid/commit/f82ead0e55)] - **lib**: preserve HTTP2 END\_STREAM with tracing (Santiago Gimeno) [#761](https://github.com/nodesource/nsolid/pull/761)
+* \[[`241bb72d6b`](https://github.com/nodesource/nsolid/commit/241bb72d6b)] - **test**: read resumed zmq metrics from the agent bus (Bryce Baril) [#755](https://github.com/nodesource/nsolid/pull/755)
+
+## 2026-12-09, Version 22.24.0-nsolid-v6.3.11 'Jod'
 
 ### Commits
 
