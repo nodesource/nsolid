@@ -170,11 +170,13 @@ class ring_buffer {
     if (len_ < size_) len_++;
   }
 
-  double percentile(double p) {
-    if (p > 1 || p < 0)
-      return 0;
-    const auto n_it = buffer_.begin() + len_ * p;
-    std::nth_element(buffer_.begin(), n_it, buffer_.end());
+  double percentile(double p) const {
+    if (len_ == 0 || !(p >= 0 && p <= 1)) return 0;
+    // Exclude unused slots and preserve insertion order during selection.
+    std::vector<double> values(buffer_.begin(), buffer_.begin() + len_);
+    const auto n = std::min(static_cast<size_t>(len_ * p), len_ - 1);
+    const auto n_it = values.begin() + n;
+    std::nth_element(values.begin(), n_it, values.end());
     return *n_it;
   }
 
