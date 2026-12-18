@@ -126,13 +126,13 @@ struct LogWriteInfo;
     httpServerAbortCount,                                                      \
     ECounter,                                                                  \
     kNSNoUnit)                                                                 \
-  V(uint64_t, loop_idle_time, loopIdleTime, EGauge, kNSNSecs)                  \
+  V(uint64_t, loop_idle_time, loopIdleTime, ECounter, kNSNSecs)                \
   V(uint64_t, loop_iterations, loopIterations, ECounter, kNSNoUnit)            \
   V(uint64_t, loop_iter_with_events, loopIterWithEvents, ECounter, kNSNoUnit)  \
   V(uint64_t, events_processed, eventsProcessed, ECounter, kNSNoUnit)          \
-  V(uint64_t, events_waiting, eventsWaiting, EGauge, kNSNoUnit)                \
-  V(uint64_t, provider_delay, providerDelay, EGauge, kNSNSecs)                 \
-  V(uint64_t, processing_delay, processingDelay, EGauge, kNSNSecs)             \
+  V(uint64_t, events_waiting, eventsWaiting, ECounter, kNSNoUnit)              \
+  V(uint64_t, provider_delay, providerDelay, ECounter, kNSNSecs)               \
+  V(uint64_t, processing_delay, processingDelay, ECounter, kNSNSecs)           \
   V(uint64_t, loop_total_count, loopTotalCount, ECounter, kNSNoUnit)           \
   V(uint64_t,                                                                  \
     pipe_server_created_count,                                                 \
