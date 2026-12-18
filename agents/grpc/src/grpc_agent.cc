@@ -2121,6 +2121,12 @@ void GrpcAgent::send_info_event(const char* req_id) {
 }
 
 void GrpcAgent::send_metrics_event(const char* req_id) {
+  ProcessMetrics::MetricsStor stor = proc_prev_stor_;
+  if (stor.timestamp == 0) {
+    ASSERT_EQ(0, proc_metrics_.Update());
+    stor = proc_metrics_.Get();
+  }
+
   ArenaOptions arena_options;
   arena_options.initial_block_size = 1024;
   arena_options.max_block_size = 65536;
@@ -2129,10 +2135,7 @@ void GrpcAgent::send_metrics_event(const char* req_id) {
   grpcagent::MetricsEvent* metrics_event =
       Arena::Create<grpcagent::MetricsEvent>(arena.get());
 
-  PopulateMetricsEvent(metrics_event,
-                       proc_prev_stor_,
-                       thr_metrics_cache_,
-                       req_id);
+  PopulateMetricsEvent(metrics_event, stor, thr_metrics_cache_, req_id);
 
   auto context = GrpcClient::MakeClientContext(rpc_metadata());
 
