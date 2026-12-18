@@ -591,6 +591,9 @@ class EnvList {
   void DoExit(bool on_signal);
   bool exiting() const { return exiting_.load(std::memory_order_acquire); }
   void SetupExitHandlers();
+#ifdef __POSIX__
+  void SetupSignalHandler(int signum);
+#endif
 
   void AtExitHook(at_exit_sig hook, void* data, internal::deleter_sig deleter);
 
@@ -684,7 +687,6 @@ class EnvList {
 
 #ifdef __POSIX__
   static void signal_handler_(int signum, siginfo_t* info, void* ucontext);
-  void setup_signal_handler(int signum);
 #endif
 
   static void get_blocked_loop_body_(SharedEnvInst envinst_sp, void*);
@@ -764,6 +766,7 @@ class EnvList {
   std::atomic<bool> otlp_histogram_consumer_active_ = {false};
   std::atomic<bool> grpc_histogram_consumer_active_ = {false};
   // exit data
+  std::atomic<bool> signal_handlers_enabled_ = {false};
   std::atomic<bool> exiting_ = { false };
   std::atomic<int> exit_code_;
   std::atomic<int> exit_signal_ = {0};

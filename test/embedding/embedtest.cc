@@ -6,6 +6,7 @@
 #include "node.h"
 
 #include <algorithm>
+#include <csignal>
 
 // Note: This file is being referred to from doc/api/embedding.md, and excerpts
 // from it are included in the documentation. Try to keep these in sync.
@@ -32,18 +33,24 @@ NODE_MAIN(int argc, node::argv_type raw_argv[]) {
   node::FixupMain(argc, raw_argv, &argv);
 
   std::vector<std::string> args(argv, argv + argc);
+  uint32_t flags =
+      node::ProcessInitializationFlags::kNoInitializeV8 |
+      node::ProcessInitializationFlags::kNoInitializeNodeV8Platform |
+      // This is used to test NODE_REPL_EXTERNAL_MODULE is disabled with
+      // kDisableNodeOptionsEnv. If other tests need NODE_OPTIONS
+      // support in the future, split this configuration out as a
+      // command line option.
+      node::ProcessInitializationFlags::kDisableNodeOptionsEnv;
+  auto no_signals =
+      std::find(args.begin(), args.end(), "--no-default-signal-handling");
+  bool check_signals = no_signals != args.end();
+  if (check_signals) {
+    args.erase(no_signals);
+    flags |= node::ProcessInitializationFlags::kNoDefaultSignalHandling;
+  }
   std::shared_ptr<node::InitializationResult> result =
       node::InitializeOncePerProcess(
-          args,
-          {
-              node::ProcessInitializationFlags::kNoInitializeV8,
-              node::ProcessInitializationFlags::kNoInitializeNodeV8Platform,
-              // This is used to test NODE_REPL_EXTERNAL_MODULE is disabled with
-              // kDisableNodeOptionsEnv. If other tests need NODE_OPTIONS
-              // support in the future, split this configuration out as a
-              // command line option.
-              node::ProcessInitializationFlags::kDisableNodeOptionsEnv,
-          });
+          args, static_cast<node::ProcessInitializationFlags::Flags>(flags));
 
   for (const std::string& error : result->errors())
     fprintf(stderr, "%s: %s\n", args[0].c_str(), error.c_str());
@@ -63,6 +70,15 @@ NODE_MAIN(int argc, node::argv_type raw_argv[]) {
   V8::DisposePlatform();
 
   node::TearDownOncePerProcess();
+#ifndef _WIN32
+  if (check_signals) {
+    for (int signum : {SIGINT, SIGTERM, SIGHUP}) {
+      struct sigaction action;
+      assert(sigaction(signum, nullptr, &action) == 0);
+      assert(action.sa_handler == SIG_DFL);
+    }
+  }
+#endif
   return ret;
 }
 
