@@ -87,13 +87,13 @@ if (process.argv[2] === 'child') {
     ['number_of_detached_contexts', undefined, 'asInt', 'gauge'],
     ['http_client_abort_count', undefined, 'asInt', 'sum'],
     ['http_server_abort_count', undefined, 'asInt', 'sum'],
-    ['loop_idle_time', 'ns', 'asInt', 'gauge'],
+    ['loop_idle_time', 'ns', 'asInt', 'sum'],
     ['loop_iterations', undefined, 'asInt', 'sum'],
     ['loop_iter_with_events', undefined, 'asInt', 'sum'],
     ['events_processed', undefined, 'asInt', 'sum'],
-    ['events_waiting', undefined, 'asInt', 'gauge'],
-    ['provider_delay', 'ns', 'asInt', 'gauge'],
-    ['processing_delay', 'ns', 'asInt', 'gauge'],
+    ['events_waiting', undefined, 'asInt', 'sum'],
+    ['provider_delay', 'ns', 'asInt', 'sum'],
+    ['processing_delay', 'ns', 'asInt', 'sum'],
     ['loop_total_count', undefined, 'asInt', 'sum'],
     ['pipe_server_created_count', undefined, 'asInt', 'sum'],
     ['pipe_server_destroyed_count', undefined, 'asInt', 'sum'],
@@ -514,6 +514,12 @@ if (process.argv[2] === 'child') {
       const [name, unit, type, aggregation] = expected[expectedIndex];
       if (unit) {
         assert.strictEqual(metric.unit, unit);
+      }
+
+      if (aggregation === 'sum') {
+        assert.strictEqual(metric.sum.isMonotonic, true);
+        assert.strictEqual(metric.sum.aggregationTemporality,
+                           'AGGREGATION_TEMPORALITY_CUMULATIVE');
       }
 
       assert.strictEqual(metric[aggregation].dataPoints.length, 1);
