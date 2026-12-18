@@ -1401,9 +1401,10 @@ void EnvList::SetupExitHandlers() {
   }
 #ifdef __POSIX__
   // Setup Signal Handlers
-  setup_signal_handler(SIGINT);
-  setup_signal_handler(SIGTERM);
-  setup_signal_handler(SIGHUP);
+  signal_handlers_enabled_.store(true, std::memory_order_relaxed);
+  SetupSignalHandler(SIGINT);
+  SetupSignalHandler(SIGTERM);
+  SetupSignalHandler(SIGHUP);
 #endif
 }
 
@@ -1822,8 +1823,10 @@ void EnvList::signal_handler_(int signum, siginfo_t* info, void* ucontext) {
   }
 }
 
+void EnvList::SetupSignalHandler(int signum) {
+  if (!signal_handlers_enabled_.load(std::memory_order_relaxed)) return;
+  if (signum != SIGINT && signum != SIGTERM && signum != SIGHUP) return;
 
-void EnvList::setup_signal_handler(int signum) {
   struct sigaction act;
   struct sigaction oldact;
   int rc;
