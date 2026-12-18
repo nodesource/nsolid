@@ -24,6 +24,7 @@
 #include "handle_wrap.h"
 #include "node_external_reference.h"
 #include "node_process-inl.h"
+#include "nsolid/nsolid_api.h"
 #include "util-inl.h"
 #include "v8.h"
 
@@ -38,8 +39,6 @@ using v8::Isolate;
 using v8::Local;
 using v8::Object;
 using v8::Value;
-
-void DecreaseSignalHandlerCount(int signum);
 
 namespace {
 
@@ -95,11 +94,26 @@ class SignalWrap : public HandleWrap {
   }
 
   void Close(v8::Local<v8::Value> close_callback) override {
-    if (active_) {
-      DecreaseSignalHandlerCount(handle_.signum);
-      active_ = false;
-    }
+    StopHandle();
     HandleWrap::Close(close_callback);
+  }
+
+  int StopHandle() {
+    if (!active_) return 0;
+    Mutex::ScopedLock lock(handled_signals_mutex);
+    int signum = handle_.signum;
+    int err = uv_signal_stop(&handle_);
+    active_ = false;
+    int64_t new_handler_count = --handled_signals[signum];
+    CHECK_GE(new_handler_count, 0);
+    if (new_handler_count == 0) {
+      handled_signals.erase(signum);
+#ifdef __POSIX__
+      // libuv resets the handler when its last signal watcher stops.
+      nsolid::EnvList::Inst()->SetupSignalHandler(signum);
+#endif
+    }
+    return err;
   }
 
   static void Start(const FunctionCallbackInfo<Value>& args) {
@@ -118,6 +132,7 @@ class SignalWrap : public HandleWrap {
       }
     }
 #endif
+    Mutex::ScopedLock lock(handled_signals_mutex);
     int err = uv_signal_start(
         &wrap->handle_,
         [](uv_signal_t* handle, int signum) {
@@ -133,7 +148,6 @@ class SignalWrap : public HandleWrap {
     if (err == 0) {
       CHECK(!wrap->active_);
       wrap->active_ = true;
-      Mutex::ScopedLock lock(handled_signals_mutex);
       handled_signals[signum]++;
     }
 
@@ -144,12 +158,7 @@ class SignalWrap : public HandleWrap {
     SignalWrap* wrap;
     ASSIGN_OR_RETURN_UNWRAP(&wrap, args.This());
 
-    if (wrap->active_)  {
-      wrap->active_ = false;
-      DecreaseSignalHandlerCount(wrap->handle_.signum);
-    }
-
-    int err = uv_signal_stop(&wrap->handle_);
+    int err = wrap->StopHandle();
     args.GetReturnValue().Set(err);
   }
 
@@ -159,14 +168,6 @@ class SignalWrap : public HandleWrap {
 
 
 }  // anonymous namespace
-
-void DecreaseSignalHandlerCount(int signum) {
-  Mutex::ScopedLock lock(handled_signals_mutex);
-  int64_t new_handler_count = --handled_signals[signum];
-  CHECK_GE(new_handler_count, 0);
-  if (new_handler_count == 0)
-    handled_signals.erase(signum);
-}
 
 bool HasSignalJSHandler(int signum) {
   Mutex::ScopedLock lock(handled_signals_mutex);
