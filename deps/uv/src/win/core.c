@@ -457,6 +457,8 @@ static void uv__poll(uv_loop_t* loop, DWORD timeout) {
     if (timeout != 0)
       uv__metrics_set_provider_entry_time(loop);
 
+    uv__get_loop_metrics(loop)->loop_starting = 1;
+
     /* Store the current timeout in a location that's globally accessible so
      * other locations like uv__work_done() can determine whether the queue
      * of events in the callback were waiting when poll was called.
