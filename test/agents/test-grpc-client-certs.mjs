@@ -1,11 +1,11 @@
 // Flags: --expose-internals
 import { canCreateSymLink, mustNotCall, platformTimeout } from '../common/index.mjs';
+import tmpdir from '../common/tmpdir.js';
 import fixtures from '../common/fixtures.js';
 import assert from 'node:assert';
 import { spawn } from 'node:child_process';
 import { copyFile, mkdtemp, mkdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { once } from 'node:events';
-import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
@@ -17,6 +17,8 @@ import {
 // The server only accepts clients with a certificate issued by ca1.
 const serverOpts = { tls: true, clientCa: 'ca1-cert.pem' };
 const childOpts = (env) => ({ stdio: ['inherit', 'inherit', 'inherit', 'ipc'], env });
+
+tmpdir.refresh();
 
 function baseEnv(port) {
   return {
@@ -74,7 +76,7 @@ function metricsFrom(server, description, ms = 10_000) {
 async function checkRecovery(condition = 'missing') {
   console.log(`[client-certs] recovery from ${condition} certificate files`);
   const invalidIdentity = condition !== 'missing';
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'nsolid-client-certs-'));
+  const dir = await mkdtemp(path.join(tmpdir.path, 'nsolid-client-certs-'));
   const certDir = path.join(dir, 'identity');
   const cert = path.join(certDir, 'cert.pem');
   const key = path.join(certDir, 'key.pem');
@@ -174,7 +176,7 @@ await checkRecovery('mismatched');
   // so the agent prints no warning of its own. gRPC's error log, which
   // reaches stderr by default, names the file instead.
   console.log('[client-certs] gRPC names a client certificate file it cannot read');
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'nsolid-client-certs-'));
+  const dir = await mkdtemp(path.join(tmpdir.path, 'nsolid-client-certs-'));
   const key = path.join(dir, 'key.pem');
   // The agent's own debug output names the key too, so wait for gRPC's line.
   const logged = /Failed to get the file's modification time of .*key\.pem/;
@@ -214,7 +216,7 @@ async function checkRenewal(corrupt = '') {
   console.log(corrupt ?
     `[client-certs] an established connection survives ${corrupt} corruption and repair` :
     '[client-certs] a renewed certificate is used after reconnecting');
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'nsolid-client-certs-'));
+  const dir = await mkdtemp(path.join(tmpdir.path, 'nsolid-client-certs-'));
   const identity1 = path.join(dir, 'agent1');
   const identity2 = path.join(dir, 'agent2');
   await copyIdentity(identity1, 'agent1');
