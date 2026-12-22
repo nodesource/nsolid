@@ -1,5 +1,6 @@
 #include "nsolid_cpu_profiler.h"
 #include "asserts-cpp/asserts.h"
+#include "env-inl.h"
 #include "nsolid/nsolid_api.h"
 #include "nsolid/nsolid_output_stream.h"
 #include "v8-profiler.h"
@@ -9,13 +10,13 @@ namespace nsolid {
 
 std::atomic<bool> NSolidCpuProfiler::is_running = { false };
 
-CpuProfilerStor::CpuProfilerStor(uint64_t thread_id,
+CpuProfilerStor::CpuProfilerStor(SharedEnvInst envinst,
                                  uint64_t timeout,
                                  const std::string& title,
                                  void* data,
                                  CpuProfiler::cpu_profiler_proxy_sig proxy,
                                  internal::deleter_sig deleter)
-    : thread_id_(thread_id),
+    : envinst_(envinst),
       timeout_(timeout),
       title_(title),
       profiler_(nullptr),
@@ -24,14 +25,8 @@ CpuProfilerStor::CpuProfilerStor(uint64_t thread_id,
       data_(data, deleter) {}
 
 CpuProfilerStor::~CpuProfilerStor() {
-  // Don't try to access the profile if the Isolate it comes from is gone
-  SharedEnvInst envinst = GetEnvInst(thread_id_);
-  if (!envinst) {
-    return;
-  }
-
-  // Keep the Isolate alive while diposing the profiler and profile
-  EnvInst::Scope scp(envinst);
+  // Keep the Isolate alive while disposing the profiler and profile.
+  EnvInst::Scope scp(envinst_);
   if (!scp.Success()) {
     return;
   }
@@ -73,6 +68,11 @@ int NSolidCpuProfiler::TakeCpuProfile(SharedEnvInst envinst,
     return UV_EPERM;
   }
 
+  EnvInst::Scope scp(envinst);
+  if (!scp.Success() || envinst->env()->is_stopping()) {
+    return UV_EBADF;
+  }
+
   uint64_t thread_id = envinst->thread_id();
 
   nsuv::ns_mutex::scoped_lock lock(&blocked_cpu_profilers_);
@@ -81,23 +81,20 @@ int NSolidCpuProfiler::TakeCpuProfile(SharedEnvInst envinst,
     return UV_EEXIST;
   }
 
+  std::string title = utils::generate_unique_id();
   int er = RunCommand(envinst,
                       CommandType::Interrupt,
-                      NSolidCpuProfiler::run_cpuprofiler_);
+                      NSolidCpuProfiler::run_cpuprofiler_,
+                      title);
   if (er) {
     return er;
   }
 
   // Register the profiler in profiler map manager.
   auto pair = cpu_profiler_map_.emplace(
-    std::piecewise_construct,
-    std::forward_as_tuple(thread_id),
-    std::forward_as_tuple(thread_id,
-                          duration,
-                          utils::generate_unique_id(),
-                          data,
-                          cb,
-                          deleter));
+      std::piecewise_construct,
+      std::forward_as_tuple(thread_id),
+      std::forward_as_tuple(envinst, duration, title, data, cb, deleter));
 
   ASSERT_EQ(pair.second, true);
 
@@ -110,6 +107,11 @@ int NSolidCpuProfiler::StopProfiling(SharedEnvInst envinst) {
     return UV_EPERM;
   }
 
+  EnvInst::Scope scp(envinst);
+  if (!scp.Success()) {
+    return UV_ENOENT;
+  }
+
   uint64_t thread_id = envinst->thread_id();
   nsuv::ns_mutex::scoped_lock lock(blocked_cpu_profilers_);
   auto it = cpu_profiler_map_.find(thread_id);
@@ -120,13 +122,15 @@ int NSolidCpuProfiler::StopProfiling(SharedEnvInst envinst) {
   }
 
   auto& stor = it->second;
-  if (stor.profiler_ == nullptr) {
+  if (stor.profiler_ == nullptr || stor.stopped_ ||
+      envinst->env()->is_stopping()) {
     return UV_ENOENT;
   }
 
   int er = RunCommand(envinst,
                       CommandType::Interrupt,
-                      NSolidCpuProfiler::stop_cb_cpuprofiler_);
+                      NSolidCpuProfiler::stop_cb_cpuprofiler_,
+                      stor.title_);
 
   if (er) {
     // In case the the thread is already gone, the cpu profile will be stopped
@@ -146,7 +150,24 @@ int NSolidCpuProfiler::StopProfilingSync(SharedEnvInst envinst) {
     return UV_EPERM;
   }
 
+  EnvInst::Scope scp(envinst);
+  if (!scp.Success()) {
+    return UV_ENOENT;
+  }
+
   uint64_t thread_id = envinst->thread_id();
+  std::string title;
+  {
+    nsuv::ns_mutex::scoped_lock lock(&blocked_cpu_profilers_);
+    auto it = cpu_profiler_map_.find(thread_id);
+    if (it == cpu_profiler_map_.end()) {
+      return UV_ENOENT;
+    }
+    title = it->second.title_;
+  }
+  // Complete a pending start before teardown drains its queued command.
+  run_cpuprofiler_(envinst, title);
+
   nsuv::ns_mutex::scoped_lock lock(&blocked_cpu_profilers_);
   auto it = cpu_profiler_map_.find(thread_id);
 
@@ -156,6 +177,10 @@ int NSolidCpuProfiler::StopProfilingSync(SharedEnvInst envinst) {
   }
 
   auto& stor = it->second;
+  if (stor.completed_) {
+    cpu_profiler_map_.erase(it);
+    return UV_ENOENT;
+  }
   if (stor.profiler_ == nullptr) {
     return UV_ENOENT;
   }
@@ -166,9 +191,15 @@ int NSolidCpuProfiler::StopProfilingSync(SharedEnvInst envinst) {
       isolate,
       stor.title_.c_str(),
       v8::NewStringType::kInternalized).ToLocalChecked();
-  v8::CpuProfile* profile = stor.profiler_->StopProfiling(profile_title);
+  v8::CpuProfile* profile = stor.profile_;
+  if (!stor.stopped_) {
+    stor.stopped_ = true;
+    profile = stor.profiler_->StopProfiling(profile_title);
+  }
+  stor.completed_ = true;
   if (profile == nullptr) {
-    // The v8 StopProfiling API returns nullptr if no in-progress profile
+    stor.proxy_(1, "An error ocurred.", stor.data_.get());
+    cpu_profiler_map_.erase(it);
     return UV_ENOENT;
   }
 
@@ -185,14 +216,20 @@ int NSolidCpuProfiler::StopProfilingSync(SharedEnvInst envinst) {
   stor.proxy_(0, "", stor.data_.get());
   // Get rid of the profile.
   profile->Delete();
+  stor.profile_ = nullptr;
   cpu_profiler_map_.erase(it);
   return 0;
 }
 
-
-void NSolidCpuProfiler::run_cpuprofiler_(SharedEnvInst envinst_sp) {
+void NSolidCpuProfiler::run_cpuprofiler_(SharedEnvInst envinst_sp,
+                                         std::string title) {
   // Check if the profiler is already deleted
   if (!is_running) {
+    return;
+  }
+
+  EnvInst::Scope scp(envinst_sp);
+  if (!scp.Success()) {
     return;
   }
 
@@ -209,6 +246,9 @@ void NSolidCpuProfiler::run_cpuprofiler_(SharedEnvInst envinst_sp) {
   }
 
   auto& stor = it->second;
+  if (stor.title_ != title || stor.profiler_ != nullptr) {
+    return;
+  }
   v8::CpuProfiler* profiler = v8::CpuProfiler::New(isolate);
   if (profiler == nullptr) {
     return;
@@ -226,7 +266,8 @@ void NSolidCpuProfiler::run_cpuprofiler_(SharedEnvInst envinst_sp) {
   // Run the profiler with the generated unique name.
   int er = QueueCallback(stor.timeout_,
                          NSolidCpuProfiler::stop_cpuprofiler_,
-                         envinst_sp->thread_id());
+                         envinst_sp->thread_id(),
+                         title);
   if (er) {
     // Cleanup eveything.
     profiler->Dispose();
@@ -237,10 +278,19 @@ void NSolidCpuProfiler::run_cpuprofiler_(SharedEnvInst envinst_sp) {
   }
 }
 
-
-void NSolidCpuProfiler::stop_cpuprofiler_(uint64_t thread_id) {
+void NSolidCpuProfiler::stop_cpuprofiler_(uint64_t thread_id,
+                                          std::string title) {
   // Check if the profiler is already deleted
   if (!is_running) {
+    return;
+  }
+
+  SharedEnvInst envinst = GetEnvInst(thread_id);
+  if (!envinst) {
+    return;
+  }
+  EnvInst::Scope scp(envinst);
+  if (!scp.Success()) {
     return;
   }
 
@@ -254,10 +304,16 @@ void NSolidCpuProfiler::stop_cpuprofiler_(uint64_t thread_id) {
     return;
   }
 
+  auto& stor = it->second;
+  if (stor.title_ != title || stor.stopped_ || envinst->env()->is_stopping()) {
+    return;
+  }
+
   // We run command, cuz' we need V8's thread.
-  int er = RunCommand(GetEnvInst(thread_id),
+  int er = RunCommand(envinst,
                       CommandType::Interrupt,
-                      NSolidCpuProfiler::stop_cb_cpuprofiler_);
+                      NSolidCpuProfiler::stop_cb_cpuprofiler_,
+                      stor.title_);
 
   if (er) {
     // In case the the thread is already gone, the cpu profile will be stopped
@@ -265,13 +321,17 @@ void NSolidCpuProfiler::stop_cpuprofiler_(uint64_t thread_id) {
   }
 }
 
-
-void NSolidCpuProfiler::stop_cb_cpuprofiler_(SharedEnvInst envinst_sp) {
+void NSolidCpuProfiler::stop_cb_cpuprofiler_(SharedEnvInst envinst_sp,
+                                             std::string title) {
   // Check if the profiler is already deleted
   if (!is_running) {
     return;
   }
 
+  EnvInst::Scope scp(envinst_sp);
+  if (!scp.Success()) {
+    return;
+  }
 
   NSolidCpuProfiler* nsprofiler = NSolidCpuProfiler::Inst();
   uint64_t thread_id = envinst_sp->thread_id();
@@ -285,7 +345,10 @@ void NSolidCpuProfiler::stop_cb_cpuprofiler_(SharedEnvInst envinst_sp) {
   }
 
   auto& stor = it->second;
-  ASSERT_NOT_NULL(stor.profiler_);
+  if (stor.title_ != title || stor.stopped_ || stor.profiler_ == nullptr) {
+    return;
+  }
+  stor.stopped_ = true;
 
   v8::Isolate* isolate = envinst_sp->isolate();
   v8::HandleScope handle_scope(isolate);
@@ -294,15 +357,8 @@ void NSolidCpuProfiler::stop_cb_cpuprofiler_(SharedEnvInst envinst_sp) {
       stor.title_.c_str(),
       v8::NewStringType::kInternalized).ToLocalChecked();
   v8::CpuProfile* profile = stor.profiler_->StopProfiling(profile_title);
-  int er;
-  if (profile == nullptr) {
-    er = QueueCallback(NSolidCpuProfiler::cpuprofile_failed_, thread_id);
-  } else {
-    // We can parse the Cpu profiler on nsolid thread.
-    er = QueueCallback(NSolidCpuProfiler::serialize_cpuprofile_,
-                       profile,
-                       thread_id);
-  }
+  int er =
+      QueueCallback(NSolidCpuProfiler::serialize_cpuprofile_, thread_id, title);
 
   if (er) {
     // Clean up eveything.
@@ -318,37 +374,6 @@ void NSolidCpuProfiler::stop_cb_cpuprofiler_(SharedEnvInst envinst_sp) {
   // Assign the generated profile to tuple.
   stor.profile_ = profile;
 }
-
-
-void NSolidCpuProfiler::cpuprofile_failed_(uint64_t thread_id) {
-  // Check if the profiler is already deleted
-  if (!is_running) {
-    return;
-  }
-
-  NSolidCpuProfiler* nsprofiler = NSolidCpuProfiler::Inst();
-  nsuv::ns_mutex::scoped_lock lock(&nsprofiler->blocked_cpu_profilers_);
-  auto it = nsprofiler->cpu_profiler_map_.find(thread_id);
-  if (it == nsprofiler->cpu_profiler_map_.end()) {
-    return;
-  }
-
-  auto& stor = it->second;
-  ASSERT_NOT_NULL(stor.profiler_);
-  ASSERT_NOT_NULL(stor.profile_);
-
-  stor.proxy_(1, "An error ocurred.", stor.data_.get());
-
-  // Cleanup of the v8 structures (Profiler and Profile) should be done from the
-  // v8 thread.
-  int er = RunCommand(GetEnvInst(thread_id),
-                      CommandType::Interrupt,
-                      NSolidCpuProfiler::cleanup_profile_);
-  if (er) {
-    // Nothing to do here really, just get rid of the warning.
-  }
-}
-
 
 void NSolidCpuProfiler::stream_cb_(std::string profileChunk, uint64_t* tid) {
   // Check if the profiler is already deleted
@@ -367,14 +392,18 @@ void NSolidCpuProfiler::stream_cb_(std::string profileChunk, uint64_t* tid) {
   auto& stor = it->second;
   ASSERT_NOT_NULL(stor.profiler_);
   ASSERT_NOT_NULL(stor.profile_);
+  if (profileChunk.empty()) {
+    stor.completed_ = true;
+  }
   stor.proxy_(0, profileChunk, stor.data_.get());
 
-  if (profileChunk.length() == 0) {
+  if (profileChunk.empty() && !stor.envinst_->env()->is_stopping()) {
     // Cleanup of the v8 structures (Profiler and Profile) should be done from
     // the v8 thread.
-    int er = RunCommand(GetEnvInst(thread_id),
+    int er = RunCommand(stor.envinst_,
                         CommandType::Interrupt,
-                        NSolidCpuProfiler::cleanup_profile_);
+                        NSolidCpuProfiler::cleanup_profile_,
+                        stor.title_);
     if (er) {
       // Delete the reference of the profiler on this thread.
       nsprofiler->cpu_profiler_map_.erase(it);
@@ -382,9 +411,8 @@ void NSolidCpuProfiler::stream_cb_(std::string profileChunk, uint64_t* tid) {
   }
 }
 
-
-void NSolidCpuProfiler::serialize_cpuprofile_(v8::CpuProfile* profile,
-                                              uint64_t thread_id) {
+void NSolidCpuProfiler::serialize_cpuprofile_(uint64_t thread_id,
+                                              std::string title) {
   // Check if the profiler is already deleted
   if (!is_running) {
     return;
@@ -402,19 +430,47 @@ void NSolidCpuProfiler::serialize_cpuprofile_(v8::CpuProfile* profile,
     return;
   }
 
+  v8::CpuProfile* profile;
+  {
+    nsuv::ns_mutex::scoped_lock lock(&Inst()->blocked_cpu_profilers_);
+    auto it = Inst()->cpu_profiler_map_.find(thread_id);
+    if (it == Inst()->cpu_profiler_map_.end() || it->second.title_ != title) {
+      return;
+    }
+    auto& stor = it->second;
+    profile = stor.profile_;
+    if (profile == nullptr) {
+      stor.completed_ = true;
+      stor.proxy_(1, "An error ocurred.", stor.data_.get());
+      if (!envinst->env()->is_stopping()) {
+        USE(RunCommand(envinst,
+                       CommandType::Interrupt,
+                       NSolidCpuProfiler::cleanup_profile_,
+                       title));
+      }
+      return;
+    }
+  }
+
   DataOutputStream<uint64_t, v8::CpuProfile> stream(&stream_cb_,
                                                     profile,
                                                     &thread_id);
   profile->Serialize(&stream);
 }
 
-
-void NSolidCpuProfiler::cleanup_profile_(SharedEnvInst envinst_sp) {
+void NSolidCpuProfiler::cleanup_profile_(SharedEnvInst envinst_sp,
+                                         std::string title) {
+  EnvInst::Scope scp(envinst_sp);
+  if (!scp.Success()) {
+    return;
+  }
   NSolidCpuProfiler* nsprofiler = NSolidCpuProfiler::Inst();
   nsuv::ns_mutex::scoped_lock lock(&nsprofiler->blocked_cpu_profilers_);
-  nsprofiler->cpu_profiler_map_.erase(envinst_sp->thread_id());
+  auto it = nsprofiler->cpu_profiler_map_.find(envinst_sp->thread_id());
+  if (it != nsprofiler->cpu_profiler_map_.end() && it->second.title_ == title) {
+    nsprofiler->cpu_profiler_map_.erase(it);
+  }
 }
-
 
 }  // namespace nsolid
 }  // namespace node
