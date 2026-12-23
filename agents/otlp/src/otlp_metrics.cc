@@ -77,13 +77,10 @@ OTLPMetrics::OTLPMetrics(uv_loop_t* loop,
 
 OTLPMetrics::OTLPMetrics(uv_loop_t* loop,
                          const std::string& url,
-                         const std::string& key,
                          bool is_http,
                          InstrumentationScope* scope,
-                         const std::string& cacert):
-    scope_(scope),
-    key_(key),
-    url_(url) {
+                         const std::string& cacert)
+    : scope_(scope) {
   if (is_http) {
     OtlpHttpMetricExporterOptions opts;
     opts.url = url + "/v1/metrics";

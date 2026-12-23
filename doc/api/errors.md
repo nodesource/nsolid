@@ -4535,18 +4535,6 @@ Error when trying to start taking a CPU profile with the JS API.
 
 Error when trying to stop a CPU profile being taken with the JS API.
 
-<a id="ERR_NSOLID_CUSTOM_COMMAND_ALREADY_RETURNED"></a>
-
-### `ERR_NSOLID_CUSTOM_COMMAND_ALREADY_RETURNED`
-
-Error when trying to respond to a custom command more than once.
-
-<a id="ERR_NSOLID_CUSTOM_COMMAND_OUT_OF_MEMORY"></a>
-
-### `ERR_NSOLID_CUSTOM_COMMAND_OUT_OF_MEMORY`
-
-Out of memory error when handling a custom command.
-
 <a id="ERR_NSOLID_HEAP_PROFILE_START"></a>
 
 ### `ERR_NSOLID_HEAP_PROFILE_START`

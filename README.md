@@ -113,6 +113,9 @@ at [github.com/nodesource/distributions](https://github.com/nodesource/distribut
 For N|Solid Runtime-specific documentation, visit
 [docs.nodesource.com](https://docs.nodesource.com/).
 
+For unreleased N|Solid 7.0 changes, see the
+[release notes and migration guide](doc/nsolid/migration-7.md).
+
 Documentation for the latest Node.js Current release is available at
 [nodejs.org/api](https://nodejs.org/api/).
 

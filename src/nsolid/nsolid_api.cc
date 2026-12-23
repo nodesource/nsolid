@@ -78,8 +78,6 @@ using v8::Uint32;
 using v8::Uint32Array;
 using v8::Uint8Array;
 using v8::Value;
-using v8::WeakCallbackInfo;
-using v8::WeakCallbackType;
 
 using opentelemetry::sdk::metrics::Aggregation;
 using opentelemetry::sdk::metrics::AttributesHashMap;
@@ -140,8 +138,6 @@ EnvInst::EnvInst(Environment* env)
   er = histogram_snapshots_lock_.init(true);
   CHECK_EQ(er, 0);
   er = scope_lock_.init_recursive(true);
-  CHECK_EQ(er, 0);
-  er = custom_command_stor_map_lock_.init(true);
   CHECK_EQ(er, 0);
   er = source_files_lock_.init(true);
   CHECK_EQ(er, 0);
@@ -725,56 +721,6 @@ void EnvInst::v8_gc_epilogue_cb_(Isolate* isolate,
                           GcDatapointAttrs{static_cast<uint8_t>(type),
                                            static_cast<uint32_t>(flags)});
 }
-
-int EnvInst::CustomCommand(std::string req_id,
-                           std::string command,
-                           std::string args,
-                           custom_command_cb_sig cb,
-                           void* data) {
-  nsuv::ns_mutex::scoped_lock lock(custom_command_stor_map_lock_);
-  auto iter = custom_command_stor_map_.emplace(
-      req_id,
-      CustomCommandStor { command, args, cb, data });
-
-  if (iter.second == false) {
-    return UV_EEXIST;
-  }
-
-  int err = nsolid::RunCommand(EnvInst::GetInst(thread_id_),
-                               CommandType::EventLoop,
-                               custom_command_,
-                               req_id);
-  if (err) {
-    custom_command_stor_map_.erase(iter.first);
-  }
-
-  return err;
-}
-
-
-int EnvInst::CustomCommandResponse(const std::string& req_id,
-                                   const char* value,
-                                   bool is_return) {
-  CustomCommandStor stor;
-  {
-    ns_mutex::scoped_lock lock(custom_command_stor_map_lock_);
-    auto el = custom_command_stor_map_.extract(req_id);
-    if (el.empty()) {
-      return UV_ENOENT;
-    }
-
-    stor = std::move(el.mapped());
-  }
-
-  stor.cb(req_id,
-          stor.command,
-          0,
-          { !is_return, is_return ? std::string() : value },
-          { is_return, is_return ? value : std::string() },
-          stor.data);
-  return 0;
-}
-
 
 int EnvInst::GetSourceCode(int script_id,
                            const std::string& path,
@@ -2115,84 +2061,6 @@ void EnvList::q_cb_timeout_cb_(nsuv::ns_timer* handle, QCbTimeoutStor* ptr) {
   delete stor;
 }
 
-void EnvInst::custom_command_(SharedEnvInst envinst_sp,
-                              const std::string req_id) {
-  auto error_cb = [](const std::string& req_id,
-                     const CustomCommandStor& stor,
-                     int err,
-                     SharedEnvInst& envinst_sp) {
-    {
-      ns_mutex::scoped_lock lock(envinst_sp->custom_command_stor_map_lock_);
-      if (envinst_sp->custom_command_stor_map_.erase(req_id) == 0) return;
-    }
-    stor.cb(req_id,
-            stor.command,
-            err,
-            {false, std::string()},
-            {false, std::string()},
-            stor.data);
-  };
-
-  CustomCommandStor stor;
-  {
-    ns_mutex::scoped_lock lock(envinst_sp->custom_command_stor_map_lock_);
-    auto it = envinst_sp->custom_command_stor_map_.find(req_id);
-    CHECK_NE(it, envinst_sp->custom_command_stor_map_.end());
-    stor = it->second;
-  }
-
-  Environment* env = envinst_sp->env();
-  if (env->nsolid_on_command_fn().IsEmpty() ||
-      !envinst_sp->can_call_into_js()) {
-    error_cb(req_id, stor, UV_EINVAL, envinst_sp);
-    return;
-  }
-
-  Isolate* isolate = envinst_sp->isolate();
-  HandleScope handle_scope(isolate);
-  Context::Scope context_scope(env->context());
-  Local<Value> argv[] = {
-    v8::String::NewFromUtf8(
-      isolate,
-      req_id.c_str(),
-      NewStringType::kNormal).ToLocalChecked(),
-    v8::String::NewFromUtf8(
-      isolate,
-      stor.command.c_str(),
-      NewStringType::kNormal).ToLocalChecked(),
-    v8::String::NewFromUtf8(
-      isolate,
-      stor.args.c_str(),
-      NewStringType::kNormal).ToLocalChecked()
-  };
-
-  v8::TryCatch try_catch(isolate);
-  Local<Value> ret;
-  int32_t r;
-  if (!env->nsolid_on_command_fn()
-           ->Call(env->context(), env->process_object(), arraysize(argv), argv)
-           .ToLocal(&ret) ||
-      !ret->Int32Value(env->context()).To(&r)) {
-    error_cb(req_id, stor, UV_EINVAL, envinst_sp);
-    return;
-  }
-  if (r != 0) {
-    error_cb(req_id, stor, r, envinst_sp);
-  }
-}
-
-
-void EnvInst::CustomCommandReqWeakCallback(
-    const WeakCallbackInfo<EnvInst::CustomCommandGlobalReq>& info) {
-  EnvInst* envinst = GetEnvLocalInst(info.GetIsolate());
-  std::unique_ptr<CustomCommandGlobalReq> req(info.GetParameter());
-  CHECK_NOT_NULL(req);
-  if (envinst) {
-    ns_mutex::scoped_lock lock(envinst->custom_command_stor_map_lock_);
-    envinst->custom_command_stor_map_.erase(req->req_id);
-  }
-}
-
 void EnvInst::add_metric_datapoint_(MetricType type,
                                     double value,
                                     const DatapointAttrs& attrs) {
@@ -3182,15 +3050,6 @@ static void ResumeMetrics(const FunctionCallbackInfo<Value>& args) {
   envinst->metrics_paused = false;
 }
 
-
-static void OnCustomCommand(const FunctionCallbackInfo<Value>& args) {
-  Environment* env = Environment::GetCurrent(args);
-  CHECK(args[0]->IsFunction());
-  CHECK(env->nsolid_on_command_fn().IsEmpty());
-  env->set_nsolid_on_command_fn(args[0].As<Function>());
-}
-
-
 static void getThreadName(const FunctionCallbackInfo<Value>& args) {
   Isolate* isolate = args.GetIsolate();
   args.GetReturnValue().Set(
@@ -3430,47 +3289,6 @@ static void HeapSamplingEnd(const FunctionCallbackInfo<Value>& args) {
   args.GetReturnValue().Set(ret);
 }
 
-
-static void CustomCommandResponse(const FunctionCallbackInfo<Value>& args) {
-  CHECK(args[0]->IsString());
-  CHECK(args[1]->IsString());
-  CHECK(args[2]->IsBoolean());
-  Isolate* isolate = args.GetIsolate();
-  EnvInst* envinst = EnvInst::GetEnvLocalInst(isolate);
-  Local<String> req_id_s = args[0].As<String>();
-  node::Utf8Value req_id(isolate, req_id_s);
-  Local<String> value_s = args[1].As<String>();
-  node::Utf8Value value(isolate, value_s);
-  args.GetReturnValue().Set(
-      envinst->CustomCommandResponse(*req_id, *value, args[2]->IsTrue()));
-}
-
-
-static void AttachRequestToCustomCommand(
-    const FunctionCallbackInfo<Value>& args) {
-  CHECK(args[0]->IsObject());
-  CHECK(args[1]->IsString());
-  Isolate* isolate = args.GetIsolate();
-  Local<String> req_id_s = args[1].As<String>();
-  node::Utf8Value req_id(isolate, req_id_s);
-  auto* req = new (std::nothrow) EnvInst::CustomCommandGlobalReq({
-    *req_id,
-    { isolate, args[0].As<Object>() }
-  });
-
-  if (req == nullptr) {
-    args.GetReturnValue().Set(UV_ENOMEM);
-    return;
-  }
-
-  req->request.SetWeak(req,
-                       EnvInst::CustomCommandReqWeakCallback,
-                       WeakCallbackType::kParameter);
-
-  args.GetReturnValue().Set(0);
-}
-
-
 static void GetOnBlockedBody(const FunctionCallbackInfo<Value>& args) {
   Isolate* isolate = args.GetIsolate();
   auto body = EnvInst::GetEnvLocalInst(isolate)->GetOnBlockedBody();
@@ -3676,12 +3494,6 @@ void BindingData::Initialize(Local<Object> target,
   SetMethod(context, target, "getKernelVersion", GetKernelVersion);
   SetMethod(context, target, "pauseMetrics", PauseMetrics);
   SetMethod(context, target, "resumeMetrics", ResumeMetrics);
-  SetMethod(context, target, "onCustomCommand", OnCustomCommand);
-  SetMethod(context, target, "customCommandResponse", CustomCommandResponse);
-  SetMethod(context,
-            target,
-            "attachRequestToCustomCommand",
-            AttachRequestToCustomCommand);
   SetMethod(context, target, "getThreadName", getThreadName);
   SetMethod(context, target, "setThreadName", setThreadName);
   SetMethod(context, target, "setToggleTracingFn", SetToggleTracingFn);
@@ -3870,9 +3682,6 @@ void BindingData::RegisterExternalReferences(
   registry->Register(GetKernelVersion);
   registry->Register(PauseMetrics);
   registry->Register(ResumeMetrics);
-  registry->Register(OnCustomCommand);
-  registry->Register(CustomCommandResponse);
-  registry->Register(AttachRequestToCustomCommand);
   registry->Register(getThreadName);
   registry->Register(setThreadName);
   registry->Register(SetToggleTracingFn);

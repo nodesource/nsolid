@@ -54,12 +54,6 @@ std::shared_ptr<OPENTELEMETRY_NAMESPACE::sdk::resource::Resource>
 std::shared_ptr<OPENTELEMETRY_NAMESPACE::sdk::resource::Resource>
     GetMetricsResource();
 
-nlohmann::json GetVendorMetricAttributes(
-    const OPENTELEMETRY_NAMESPACE::sdk::resource::Resource& resource);
-
-std::string GetVendorMetricDimensions(
-    const OPENTELEMETRY_NAMESPACE::sdk::resource::Resource& resource);
-
 void InvalidateMetricsResource();
 
 bool UseGrpcSslCredentials(const std::string& url, const char* insecure_env);

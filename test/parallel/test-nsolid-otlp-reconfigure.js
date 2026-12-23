@@ -59,6 +59,18 @@ async function main() {
   tracer.startSpan('first endpoint').end();
   await waitFor(() => requests > 0, 'initial export');
 
+  for (const otlp of ['datadog', 'dynatrace', 'newrelic']) {
+    // Native configuration bypasses the JavaScript removed-exporter filter.
+    binding.updateConfig(JSON.stringify({ otlp, otlpConfig: endpoint }));
+    await waitFor(() => binding.trace_flags[0] === 0, `disable ${otlp}`);
+    tracer.startSpan('removed exporter').end();
+    enable();
+    await waitFor(() => binding.trace_flags[0] === flags, `re-enable after ${otlp}`);
+    const exported = requests;
+    tracer.startSpan('after removed exporter').end();
+    await waitFor(() => requests > exported, `export after ${otlp}`);
+  }
+
   for (let i = 0; i < 5; i++) {
     nsolid.start({ otlp: null });
     await waitFor(() => binding.trace_flags[0] === 0, 'disable');
