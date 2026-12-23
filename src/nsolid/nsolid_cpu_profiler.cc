@@ -197,7 +197,7 @@ int NSolidCpuProfiler::StopProfilingSync(SharedEnvInst envinst) {
   }
   stor.completed_ = true;
   if (profile == nullptr) {
-    stor.proxy_(1, "An error ocurred.", stor.data_.get());
+    stor.proxy_(UV_ENOENT, "", stor.data_.get());
     cpu_profiler_map_.erase(it);
     return UV_ENOENT;
   }
@@ -439,7 +439,7 @@ void NSolidCpuProfiler::serialize_cpuprofile_(uint64_t thread_id,
     profile = stor.profile_;
     if (profile == nullptr) {
       stor.completed_ = true;
-      stor.proxy_(1, "An error ocurred.", stor.data_.get());
+      stor.proxy_(UV_ENOENT, "", stor.data_.get());
       if (!envinst->env()->is_stopping()) {
         USE(RunCommand(envinst,
                        CommandType::Interrupt,

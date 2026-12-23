@@ -1623,7 +1623,7 @@ void GrpcAgent::got_profile(const ProfileCollector::ProfileQStor& stor) {
 
   if (thread_id == 0) {
     // Store the req_id of the main thread profile
-    profile_state.last_main_profile = prof_stor.req_id;
+    profile_state.last_main_profile = stor.status < 0 ? "" : prof_stor.req_id;
   }
 
   if (stor.status < 0) {

@@ -485,6 +485,8 @@ class ZmqAgent {
     uint64_t thread_id;
   };
 
+  friend class ZmqProfileTest;
+
   ZmqAgent();
 
   ~ZmqAgent();

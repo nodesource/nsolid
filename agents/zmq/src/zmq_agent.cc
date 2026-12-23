@@ -2157,7 +2157,7 @@ void ZmqAgent::do_got_prof(ProfileType type,
   if (type != kHeapSnapshot && thread_id == 0 &&
       (profile_on_exit_ || EnvList::Inst()->exiting())) {
     // Store the req_id of the main thread profile
-    profile_state_[type].last_main_profile = prof_stor.req_id;
+    profile_state_[type].last_main_profile = status < 0 ? "" : prof_stor.req_id;
   }
 
   // Signal completion even when a backend error prevents sending the response.

@@ -30,6 +30,7 @@ struct CpuProfilerStor {
 
  private:
   friend class NSolidCpuProfiler;
+  friend class ContinuousProfilerTest;
   SharedEnvInst envinst_;
   uint64_t timeout_;
   std::string title_;
@@ -56,6 +57,7 @@ class NSolidCpuProfiler {
   int StopProfilingSync(SharedEnvInst envinst);
 
  private:
+  friend class ContinuousProfilerTest;
   static std::atomic<bool> is_running;
 
   static void cleanup_profile_(SharedEnvInst envinst, std::string title);
