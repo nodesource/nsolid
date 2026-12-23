@@ -753,10 +753,16 @@ int ZmqAgent::stop(bool profile_stopped) {
         profile_on_exit_ = profile_stopped;
       }
 
-      // Wait here until the are no remaining profiles to be completed
+      // A pending profile must not prevent process exit indefinitely.
+      const uint64_t deadline = uv_hrtime() + 5ULL * 1000000000;
       uv_mutex_lock(&stop_lock_);
       while (pending_profiles()) {
-        uv_cond_wait(&stop_cond_, &stop_lock_);
+        const uint64_t now = uv_hrtime();
+        if (now >= deadline ||
+            uv_cond_timedwait(&stop_cond_, &stop_lock_, deadline - now) ==
+                UV_ETIMEDOUT) {
+          break;
+        }
       }
 
       uv_mutex_unlock(&stop_lock_);

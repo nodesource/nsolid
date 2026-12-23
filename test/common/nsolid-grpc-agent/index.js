@@ -145,6 +145,12 @@ class GRPCServer extends EventEmitter {
     if (this.#opts.hangExit) {
       args.push('--hang-exit');
     }
+    if (this.#opts.hangAssets) {
+      args.push('--hang-assets');
+    }
+    if (this.#opts.failFirstAsset) {
+      args.push('--fail-first-asset');
+    }
 
     const opts = {
       stdio: ['inherit', 'inherit', 'inherit', 'ipc'],
@@ -158,6 +164,9 @@ class GRPCServer extends EventEmitter {
     });
     this.#server.on('message', (message) => {
       switch (message.type) {
+        case 'asset_failed':
+          this.emit('asset_failed');
+          break;
         case 'command':
           this.emit('command', message.data);
           break;

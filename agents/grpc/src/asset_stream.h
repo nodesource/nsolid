@@ -68,6 +68,8 @@ class AssetStream: public ::grpc::ClientWriteReactor<grpcagent::Asset> {
 
   void WritesDone(bool error = false);
 
+  void Cancel();
+
  private:
   void NextWrite();
 

@@ -1123,8 +1123,7 @@ void EnvList::RemoveEnv(Environment* env) {
     env_map_.erase(env->thread_id());
   }
 
-  // End any pending CPU profiles. This has to be done before removing the
-  // EnvList from env_map_ so the checks in StopProfilingSync() pass.
+  // End any pending CPU profiles using the retained environment instance.
   NSolidCpuProfiler::Inst()->StopProfilingSync(envinst_sp);
   heap_snapshot_.StopTrackingHeapObjectsSync(envinst_sp);
   heap_snapshot_.StopSamplingProfilerSync(envinst_sp);

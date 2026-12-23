@@ -28,6 +28,14 @@ const options = {
     type: 'boolean',
     default: false,
   },
+  'hang-assets': {
+    type: 'boolean',
+    default: false,
+  },
+  'fail-first-asset': {
+    type: 'boolean',
+    default: false,
+  },
 };
 
 const args = parseArgs({ options });
@@ -46,6 +54,7 @@ const commandCallMap = new Map();
 // Create a local server to receive data from
 async function startServer(cb) {
   const server = new grpc.Server();
+  let assets = 0;
   const opts = {
     keepCase: false,
     longs: String,
@@ -122,6 +131,8 @@ async function startServer(cb) {
       process.send({ type: 'command', data: { agentId, metadata: call.metadata, peer } });
     },
     ExportAsset: async (call) => {
+      const fail = args.values['fail-first-asset'] && ++assets === 1;
+      let failed = false;
       const asset = {
         common: null,
         threadId: null,
@@ -131,6 +142,11 @@ async function startServer(cb) {
       };
       call._my_data = '';
       call.on('data', (data) => {
+        if (fail && !failed) {
+          failed = true;
+          call.emit('error', { code: grpc.status.INTERNAL, details: 'Test upload failure' });
+          process.send({ type: 'asset_failed' });
+        }
         asset.common = data.common;
         asset.threadId = data.threadId;
         asset.metadata = data.metadata;
@@ -143,6 +159,7 @@ async function startServer(cb) {
         console.error('[ExportAsset] error', err);
       });
       call.on('end', () => {
+        if (failed || args.values['hang-assets']) return;
         call.end();
         process.send({ type: asset.common.command,
                        data: { msg: asset, metadata: call.metadata } });

@@ -138,6 +138,17 @@ void AssetStream::WritesDone(bool) {
   NextWrite();
 }
 
+void AssetStream::Cancel() {
+  context_.TryCancel();
+  nsuv::ns_mutex::scoped_lock lock(lock_);
+  write_state_.done = true;
+  if (!write_state_.writes_done) {
+    write_state_.writes_done = true;
+    // A capture still producing chunks has not released its external hold.
+    RemoveHold();
+  }
+}
+
 }  // namespace grpc
 }  // namespace nsolid
 }  // namespace node
