@@ -908,10 +908,14 @@ void CpuProfileJSONSerializer::SerializeImpl() {
   writer_->AddString("]");
 
   writer_->AddString(",\"startTime\":");
-  writer_->AddNumber(profile_->start_time().since_origin().InMicroseconds());
+  writer_->AddString(
+      std::to_string(profile_->start_time().since_origin().InMicroseconds())
+          .c_str());
 
   writer_->AddString(",\"endTime\":");
-  writer_->AddNumber(profile_->end_time().since_origin().InMicroseconds());
+  writer_->AddString(
+      std::to_string(profile_->end_time().since_origin().InMicroseconds())
+          .c_str());
 
   writer_->AddString(",\"samples\":[");
   SerializeSamples();
