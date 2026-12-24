@@ -86,7 +86,7 @@ NODE ?= $(PWD)/$(NODE_EXE)
 # Prefer $(OUT_NODE) when running tests. Use $(NODE)
 # when generating coverage reports or running toolings as
 # debug build is be slower.
-OUT_NODE ?= $(PWD)/out/$(BUILDTYPE)/node$(EXEEXT)
+OUT_NODE ?= $(PWD)/out/$(BUILDTYPE)/$(NODE_EXE)
 
 # Flags for packaging.
 BUILD_DOWNLOAD_FLAGS ?= --download=all
