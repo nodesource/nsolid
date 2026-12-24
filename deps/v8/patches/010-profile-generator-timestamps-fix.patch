@@ -1,27 +1,31 @@
 diff --git a/deps/v8/src/profiler/profile-generator.cc b/deps/v8/src/profiler/profile-generator.cc
-index a5daf0d2f7d..3527f0cd2ca 100644
+index 6937534dae..77aebd07ea 100644
 --- a/deps/v8/src/profiler/profile-generator.cc
 +++ b/deps/v8/src/profiler/profile-generator.cc
-@@ -918,12 +918,10 @@ void CpuProfileJSONSerializer::SerializeImpl() {
+@@ -908,12 +908,14 @@ void CpuProfileJSONSerializer::SerializeImpl() {
    writer_->AddString("]");
  
    writer_->AddString(",\"startTime\":");
 -  writer_->AddNumber(static_cast<unsigned>(
 -      profile_->start_time().since_origin().InMicroseconds()));
-+  writer_->AddNumber(profile_->start_time().since_origin().InMicroseconds());
++  writer_->AddString(
++      std::to_string(profile_->start_time().since_origin().InMicroseconds())
++          .c_str());
  
    writer_->AddString(",\"endTime\":");
 -  writer_->AddNumber(static_cast<unsigned>(
 -      profile_->end_time().since_origin().InMicroseconds()));
-+  writer_->AddNumber(profile_->end_time().since_origin().InMicroseconds());
++  writer_->AddString(
++      std::to_string(profile_->end_time().since_origin().InMicroseconds())
++          .c_str());
  
    writer_->AddString(",\"samples\":[");
    SerializeSamples();
 diff --git a/deps/v8/test/cctest/test-cpu-profiler.cc b/deps/v8/test/cctest/test-cpu-profiler.cc
-index c2392f86896..e854d684308 100644
+index 8e01d24bce..f31bdbab32 100644
 --- a/deps/v8/test/cctest/test-cpu-profiler.cc
 +++ b/deps/v8/test/cctest/test-cpu-profiler.cc
-@@ -4865,6 +4865,8 @@ TEST(CpuProfileJSONSerialization) {
+@@ -4856,6 +4856,8 @@ TEST(CpuProfileJSONSerialization) {
  
    TestJSONStream stream;
    profile->Serialize(&stream, v8::CpuProfile::kJSON);
@@ -30,7 +34,7 @@ index c2392f86896..e854d684308 100644
    profile->Delete();
    cpu_profiler->Dispose();
    CHECK_GT(stream.size(), 0);
-@@ -4901,14 +4903,16 @@ TEST(CpuProfileJSONSerialization) {
+@@ -4892,14 +4894,16 @@ TEST(CpuProfileJSONSerialization) {
              .ToLocalChecked()
              ->IsArray());
  
