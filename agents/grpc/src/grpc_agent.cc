@@ -512,7 +512,8 @@ GrpcAgent::GrpcAgent()
   ASSERT_EQ(0, uv_cond_init(&stop_cond_));
   ASSERT_EQ(0, uv_mutex_init(&stop_lock_));
   ASSERT_EQ(0, profile_state_lock_.init(true));
-  absl::InitializeLog();
+  static uv_once_t log_init_once = UV_ONCE_INIT;
+  uv_once(&log_init_once, absl::InitializeLog);
   // gpr_set_log_function([](gpr_log_func_args* args) {
   //   Debug("gRPC: %s\n", args->message);
   // });
