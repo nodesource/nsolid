@@ -512,7 +512,8 @@ GrpcAgent::GrpcAgent()
   ASSERT_EQ(0, uv_cond_init(&stop_cond_));
   ASSERT_EQ(0, uv_mutex_init(&stop_lock_));
   ASSERT_EQ(0, profile_state_lock_.init(true));
-  absl::InitializeLog();
+  static uv_once_t log_init_once = UV_ONCE_INIT;
+  uv_once(&log_init_once, absl::InitializeLog);
   // gpr_set_log_function([](gpr_log_func_args* args) {
   //   Debug("gRPC: %s\n", args->message);
   // });
@@ -736,10 +737,17 @@ int GrpcAgent::stop(bool profile_stopped) {
         profile_on_exit_ = profile_stopped;
       }
 
-      // Wait here until the are no remaining profiles to be completed
+      // A Console that never answers must not prevent process exit.
+      const uint64_t deadline =
+          uv_hrtime() + duration_cast<nanoseconds>(EXIT_EVENT_TIMEOUT).count();
       uv_mutex_lock(&stop_lock_);
       while (pending_profiles())  {
-        uv_cond_wait(&stop_cond_, &stop_lock_);
+        const uint64_t now = uv_hrtime();
+        if (now >= deadline ||
+            uv_cond_timedwait(&stop_cond_, &stop_lock_, deadline - now) ==
+                UV_ETIMEDOUT) {
+          break;
+        }
       }
 
       uv_mutex_unlock(&stop_lock_);
@@ -1122,6 +1130,12 @@ static string_vector tracing_fields({ "/tracingEnabled",
 
 
 void GrpcAgent::on_asset_stream_done(const ::grpc::Status&, AssetStor&& stor) {
+  ScopedExitSignalBlock block_signals;
+  nsuv::ns_mutex::scoped_lock lock(profile_state_lock_);
+  if (profile_collector_ == nullptr) {
+    delete stor.stream;
+    return;
+  }
   asset_done_q_.enqueue(std::move(stor));
   ASSERT_EQ(0, asset_done_msg_.send());
 }
@@ -1442,11 +1456,20 @@ void GrpcAgent::do_stop() {
     nsuv::ns_mutex::scoped_lock lock(profile_state_lock_);
     profile_collector_->Close();
     profile_collector_.reset();
+    for (auto& state : profile_state_) {
+      for (auto& entry : state.pending_profiles_map) {
+        if (entry.second.stream != nullptr) entry.second.stream->Cancel();
+      }
+    }
+    for (auto& entry : cont_profile_stor_map_) {
+      if (entry.second.stream != nullptr) entry.second.stream->Cancel();
+    }
+    asset_done_msg_.close();
   }
+  got_asset_done_msg();
   // Hooks can still lock the agent after stop; keep their closed queues alive.
   blocked_loop_queue_->close();
   cont_profile_queue_->close();
-  asset_done_msg_.close();
   command_msg_.close();
   command_stream_done_msg_.close();
   log_msg_.close();
@@ -1623,7 +1646,7 @@ void GrpcAgent::got_profile(const ProfileCollector::ProfileQStor& stor) {
 
   if (thread_id == 0) {
     // Store the req_id of the main thread profile
-    profile_state.last_main_profile = prof_stor.req_id;
+    profile_state.last_main_profile = stor.status < 0 ? "" : prof_stor.req_id;
   }
 
   if (stor.status < 0) {

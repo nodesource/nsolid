@@ -32,9 +32,8 @@ void ContinuousProfiler::Initialize() {
         // Process the profile data
         sp->on_profile_data(data);
 
-        // If the profile has completed (empty profile data indicates end of
-        // serialization)
-        if (data.profile.length() == 0 && data.status == 0) {
+        // Errors are terminal even when no final serialized chunk is sent.
+        if (data.status < 0 || (data.profile.empty() && data.status == 0)) {
           // Check if this is a profile completion (duration-based profile)
           uint64_t thread_id = 0;
           std::visit([&thread_id](auto& opt) {

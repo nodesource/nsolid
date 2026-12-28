@@ -166,6 +166,8 @@ EnvInst::EnvInst(Environment* env)
 
 
 void EnvInst::CloseInstHandles() {
+  // Serialize handle closure with scope-protected profile completion.
+  EnvInst::Scope scp(this);
   auto close_and_finish = [&](uv_handle_t* handle) {
     env()->CloseHandle(handle, [](uv_handle_t* handle) {
 #ifdef DEBUG
@@ -1121,8 +1123,7 @@ void EnvList::RemoveEnv(Environment* env) {
     env_map_.erase(env->thread_id());
   }
 
-  // End any pending CPU profiles. This has to be done before removing the
-  // EnvList from env_map_ so the checks in StopProfilingSync() pass.
+  // End any pending CPU profiles using the retained environment instance.
   NSolidCpuProfiler::Inst()->StopProfilingSync(envinst_sp);
   heap_snapshot_.StopTrackingHeapObjectsSync(envinst_sp);
   heap_snapshot_.StopSamplingProfilerSync(envinst_sp);
@@ -1632,8 +1633,12 @@ void EnvList::update_tracing_sample_rate(double rate) {
 
 
 void EnvList::getAllEnvInst(std::function<void(SharedEnvInst)> cb) {
-  ns_mutex::scoped_lock lock(map_lock_);
-  for (const auto& pair : env_map_) {
+  std::map<uint64_t, SharedEnvInst> env_map;
+  {
+    ns_mutex::scoped_lock lock(map_lock_);
+    env_map = env_map_;
+  }
+  for (const auto& pair : env_map) {
     cb(pair.second);
   }
 }

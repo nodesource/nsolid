@@ -15,6 +15,26 @@ namespace grpc {
 
 class GrpcAgentTest : public NodeZeroIsolateTestFixture {
  protected:
+  void CheckFailedUpload(int status) {
+    GrpcAgent agent;
+    CPUProfileOptions options{};
+    options.thread_id = 42;
+    auto& state = agent.profile_state_[kCpu];
+    state.pending_profiles_map.emplace(
+        42,
+        GrpcAgent::ProfileStor{"failed-upload", nullptr, options, false, true});
+    state.nr_profiles = 1;
+
+    // OnDone ran before the final native result and cleared the stream.
+    agent.got_profile({0, "{\"nodes\":", kCpu, options});
+    EXPECT_EQ(1u, state.nr_profiles);
+    EXPECT_EQ(1u, state.pending_profiles_map.size());
+    agent.got_profile({status, "", kCpu, options});
+    EXPECT_EQ(0u, state.nr_profiles);
+    EXPECT_TRUE(state.pending_profiles_map.empty());
+    EXPECT_FALSE(agent.pending_profiles());
+  }
+
   void CheckDroppedContinuousProfiles() {
     GrpcAgent agent;
     CPUProfileOptions options{};
@@ -49,6 +69,14 @@ class GrpcAgentTest : public NodeZeroIsolateTestFixture {
 
 TEST_F(GrpcAgentTest, DropContinuousProfileUntilTerminalResult) {
   CheckDroppedContinuousProfiles();
+}
+
+TEST_F(GrpcAgentTest, FailedUploadBeforeFinalChunk) {
+  CheckFailedUpload(0);
+}
+
+TEST_F(GrpcAgentTest, FailedUploadBeforeProfileError) {
+  CheckFailedUpload(UV_ECANCELED);
 }
 
 }  // namespace grpc

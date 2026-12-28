@@ -64,6 +64,86 @@ class ContinuousProfilerTest : public EnvironmentTestFixture {
     });
   }
 
+  void DiscardCpuProfile(SharedEnvInst envinst) {
+    EnvInst::Scope scope(envinst);
+    auto cpu_profiler = NSolidCpuProfiler::Inst();
+    nsuv::ns_mutex::scoped_lock lock(cpu_profiler->blocked_cpu_profilers_);
+    auto it = cpu_profiler->cpu_profiler_map_.find(GetThreadId(envinst));
+    ASSERT_NE(it, cpu_profiler->cpu_profiler_map_.end());
+    auto& stor = it->second;
+    ASSERT_NE(nullptr, stor.profiler_);
+    auto title =
+        v8::String::NewFromUtf8(isolate_, stor.title_.c_str()).ToLocalChecked();
+    // Make V8 return no profile when the normal stop path next runs.
+    auto profile = stor.profiler_->StopProfiling(title);
+    ASSERT_NE(nullptr, profile);
+    profile->Delete();
+  }
+
+  void CheckFailedCpuProfile(bool synchronous) {
+    const v8::HandleScope handle_scope(isolate_);
+    Argv argv;
+    Env env{handle_scope, argv};
+    auto envinst = GetLocalEnvInst(isolate_);
+    uint64_t thread_id = GetThreadId(envinst);
+    QueuePendingThread(thread_id);
+    unsigned errors = 0;
+    unsigned completions = 0;
+    ASSERT_NE(0u,
+              profiler_->RegisterHook(
+                  [&](const ProfileCollector::ProfileQStor& data) {
+                    if (data.status != 0) {
+                      EXPECT_EQ(UV_ENOENT, data.status);
+                      EXPECT_TRUE(data.profile.empty());
+                      ++errors;
+                    } else if (data.profile.empty()) {
+                      ++completions;
+                    }
+                  }));
+    auto run_interrupts = [&] {
+      v8::Script::Compile(env.context(), v8::String::Empty(isolate_))
+          .ToLocalChecked()
+          ->Run(env.context())
+          .ToLocalChecked();
+    };
+    profiler_->Enable(60000);
+    uv_run(&loop_, UV_RUN_NOWAIT);
+    ASSERT_TRUE(IsProfiling(thread_id));
+    run_interrupts();
+    DiscardCpuProfile(envinst);
+    ASSERT_FALSE(HasFatalFailure());
+    profiler_->Disable();
+
+    if (synchronous) {
+      EXPECT_EQ(UV_ENOENT, CpuProfiler::StopProfileSync(envinst));
+    } else {
+      EXPECT_EQ(0, CpuProfiler::StopProfile(envinst));
+      run_interrupts();
+      uv_sem_t serialized;
+      ASSERT_EQ(0, uv_sem_init(&serialized, 0));
+      ASSERT_EQ(0, QueueCallback([&] { uv_sem_post(&serialized); }));
+      uv_sem_wait(&serialized);
+      uv_sem_destroy(&serialized);
+    }
+    uv_run(&loop_, UV_RUN_NOWAIT);
+    EXPECT_EQ(1u, errors);
+    EXPECT_EQ(0u, completions);
+    EXPECT_FALSE(IsProfiling(thread_id));
+
+    // A terminal error must release the thread so a later capture can start.
+    run_interrupts();
+    profiler_->Enable(60000);
+    uv_run(&loop_, UV_RUN_NOWAIT);
+    EXPECT_TRUE(IsProfiling(thread_id));
+    run_interrupts();
+    profiler_->Disable();
+    EXPECT_EQ(0, CpuProfiler::StopProfileSync(envinst));
+    uv_run(&loop_, UV_RUN_NOWAIT);
+    EXPECT_EQ(1u, errors);
+    EXPECT_EQ(1u, completions);
+    EXPECT_FALSE(IsProfiling(thread_id));
+  }
+
   uv_loop_t loop_;
   SharedContinuousProfiler profiler_;
 };
@@ -176,6 +256,14 @@ TEST_F(ContinuousProfilerTest, CloseWithPendingUpdateAndForeignOwner) {
   producer.join();
   uv_sem_destroy(&queued);
   uv_sem_destroy(&closed);
+}
+
+TEST_F(ContinuousProfilerTest, MissingCpuProfileSyncIsTerminal) {
+  CheckFailedCpuProfile(true);
+}
+
+TEST_F(ContinuousProfilerTest, MissingCpuProfileAsyncIsTerminal) {
+  CheckFailedCpuProfile(false);
 }
 
 }  // namespace nsolid

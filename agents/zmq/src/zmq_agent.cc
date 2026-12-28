@@ -753,10 +753,16 @@ int ZmqAgent::stop(bool profile_stopped) {
         profile_on_exit_ = profile_stopped;
       }
 
-      // Wait here until the are no remaining profiles to be completed
+      // A pending profile must not prevent process exit indefinitely.
+      const uint64_t deadline = uv_hrtime() + 5ULL * 1000000000;
       uv_mutex_lock(&stop_lock_);
       while (pending_profiles()) {
-        uv_cond_wait(&stop_cond_, &stop_lock_);
+        const uint64_t now = uv_hrtime();
+        if (now >= deadline ||
+            uv_cond_timedwait(&stop_cond_, &stop_lock_, deadline - now) ==
+                UV_ETIMEDOUT) {
+          break;
+        }
       }
 
       uv_mutex_unlock(&stop_lock_);
@@ -2157,7 +2163,7 @@ void ZmqAgent::do_got_prof(ProfileType type,
   if (type != kHeapSnapshot && thread_id == 0 &&
       (profile_on_exit_ || EnvList::Inst()->exiting())) {
     // Store the req_id of the main thread profile
-    profile_state_[type].last_main_profile = prof_stor.req_id;
+    profile_state_[type].last_main_profile = status < 0 ? "" : prof_stor.req_id;
   }
 
   // Signal completion even when a backend error prevents sending the response.
