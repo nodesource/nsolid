@@ -4,6 +4,7 @@
 #include "node_test_fixture.h"
 
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -21,30 +22,64 @@ using std::chrono_literals::operator""ms;
 using node::nsolid::AsyncTSQueue;
 using node::nsolid::TSQueue;
 
-// Test fixture for AsyncTSQueue tests
+// Test fixture for AsyncTSQueue tests. Only uv_async_send() may be called from
+// outside the loop thread, so anything else that touches the loop while it runs
+// has to go through RunOnLoop().
 class AsyncTSQueueTest : public ::testing::Test {
  protected:
   void SetUp() override {
-    uv_loop_init(&loop_);
-    loop_thread_ = std::thread([&] {
-      uv_async_init(&loop_, &stop_handle_, [](uv_async_t* handle) {
-        uv_close(reinterpret_cast<uv_handle_t*>(handle), nullptr);
-      });
-
-      uv_run(&loop_, UV_RUN_DEFAULT);
-    });
+    CHECK_EQ(0, uv_loop_init(&loop_));
+    CHECK_EQ(0, uv_sem_init(&task_done_, 0));
+    CHECK_EQ(0, uv_async_init(&loop_, &async_, RunTask));
+    async_.data = this;
+    loop_thread_ = std::thread([this] { uv_run(&loop_, UV_RUN_DEFAULT); });
   }
 
   void TearDown() override {
-    // Stop the loop thread
-    uv_async_send(&stop_handle_);
+    // Closing the last handle stops the loop thread
+    RunOnLoop(
+        [this] { uv_close(reinterpret_cast<uv_handle_t*>(&async_), nullptr); });
     loop_thread_.join();
+    uv_sem_destroy(&task_done_);
     ASSERT_EQ(0, uv_loop_close(&loop_));
   }
 
+  static void RunTask(uv_async_t* handle) {
+    auto* test = static_cast<AsyncTSQueueTest*>(handle->data);
+    test->task_();
+    uv_sem_post(&test->task_done_);
+  }
+
+  // Run fn on the loop thread and wait for it to return. Call it only from the
+  // test's main thread.
+  template <typename Fn>
+  void RunOnLoop(Fn&& fn) {
+    task_ = std::forward<Fn>(fn);
+    CHECK_EQ(0, uv_async_send(&async_));
+    uv_sem_wait(&task_done_);
+  }
+
+  // Create a queue on the loop thread. The returned owner also closes it there,
+  // and waits for that. Declare it after the locals its callback uses, so no
+  // callback can run once they are gone.
+  template <typename T, typename... Args>
+  auto CreateQueue(Args&&... args) {
+    std::shared_ptr<AsyncTSQueue<T>> queue;
+    RunOnLoop([&] {
+      queue = AsyncTSQueue<T>::create(&loop_, std::forward<Args>(args)...);
+    });
+    auto close = [this, queue](AsyncTSQueue<T>*) {
+      RunOnLoop([&queue] { queue->close(); });
+    };
+    return std::unique_ptr<AsyncTSQueue<T>, decltype(close)>(queue.get(),
+                                                             close);
+  }
+
   uv_loop_t loop_;
+  uv_async_t async_;
+  std::function<void()> task_;
+  uv_sem_t task_done_;
   std::thread loop_thread_;
-  uv_async_t stop_handle_;
 };
 
 // Test basic queue operations
@@ -54,13 +89,11 @@ TEST_F(AsyncTSQueueTest, BasicOperations) {
   std::mutex mtx;
 
   // Create a queue with a callback that stores processed items
-  auto queue = AsyncTSQueue<int>::create(
-      &loop_,
-      [&processed_items, &cv, &mtx](int&& item) {
-        std::lock_guard<std::mutex> lock(mtx);
-        processed_items.push_back(item);
-        cv.notify_one();
-      });
+  auto queue = CreateQueue<int>([&processed_items, &cv, &mtx](int&& item) {
+    std::lock_guard<std::mutex> lock(mtx);
+    processed_items.push_back(item);
+    cv.notify_one();
+  });
 
   // Enqueue items
   queue->enqueue(1);
@@ -87,8 +120,7 @@ TEST_F(AsyncTSQueueTest, EnqueueDifferentArgTypes) {
   std::mutex mtx;
 
   // Create a queue with a callback that stores processed items
-  auto queue = AsyncTSQueue<std::string>::create(
-      &loop_,
+  auto queue = CreateQueue<std::string>(
       [&processed_items, &cv, &mtx](std::string&& item) {
         std::lock_guard<std::mutex> lock(mtx);
         processed_items.push_back(item);
@@ -123,9 +155,8 @@ TEST_F(AsyncTSQueueTest, CallbackWithReferenceCapture) {
 
   // Create a queue with a callback that takes additional arguments
   // Using a reference capture to ensure processed_items is properly updated
-  auto queue = AsyncTSQueue<int>::create(
-      &loop_,
-      [&processed_items, &prefix, &cv, &mtx](int&& item) {
+  auto queue =
+      CreateQueue<int>([&processed_items, &prefix, &cv, &mtx](int&& item) {
         std::lock_guard<std::mutex> lock(mtx);
         processed_items.emplace_back(item, prefix + std::to_string(item));
         cv.notify_one();
@@ -166,11 +197,10 @@ TEST_F(AsyncTSQueueTest, CallbackWithForwardedArgs) {
   };
 
   // Create a queue with a callback and forward additional arguments
-  auto queue = AsyncTSQueue<int>::create(
-      &loop_,
-      callback,                    // The callback function
-      std::ref(processed_items),   // Reference to vector
-      std::cref(prefix));          // Const reference to string
+  auto queue =
+      CreateQueue<int>(callback,                   // The callback function
+                       std::ref(processed_items),  // Reference to vector
+                       std::cref(prefix));         // Const reference to string
 
   // Enqueue items
   queue->enqueue(30);
@@ -219,12 +249,10 @@ TEST_F(AsyncTSQueueTest, ForwardingDifferentArgTypes) {
   };
 
   // Create queue with the callback and various argument types
-  auto queue = AsyncTSQueue<int>::create(
-      &loop_,
-      callback,
-      std::ref(results),   // Reference
-      std::cref(prefix),   // Const reference
-      multiplier);         // Value (copied)
+  auto queue = CreateQueue<int>(callback,
+                                std::ref(results),  // Reference
+                                std::cref(prefix),  // Const reference
+                                multiplier);        // Value (copied)
 
   // Enqueue items
   queue->enqueue(5);
@@ -257,13 +285,11 @@ TEST_F(AsyncTSQueueTest, MultipleEnqueueOperations) {
   std::mutex mtx;
 
   // Create a queue
-  auto queue = AsyncTSQueue<int>::create(
-      &loop_,
-      [&processed_items, &cv, &mtx](int&& item) {
-        std::lock_guard<std::mutex> lock(mtx);
-        processed_items.push_back(item);
-        cv.notify_one();
-      });
+  auto queue = CreateQueue<int>([&processed_items, &cv, &mtx](int&& item) {
+    std::lock_guard<std::mutex> lock(mtx);
+    processed_items.push_back(item);
+    cv.notify_one();
+  });
 
   // First batch of items
   queue->enqueue(1);
@@ -302,17 +328,19 @@ TEST_F(AsyncTSQueueTest, BatchCallbackRvalueVector) {
   int call_count = 0;
   std::condition_variable cv;
   std::mutex mtx;
-  auto queue = AsyncTSQueue<int>::create(
-      &loop_,
+  auto queue = CreateQueue<int>(
       [&batch_processed, &call_count, &cv, &mtx](std::vector<int>&& batch) {
         std::lock_guard<std::mutex> lock(mtx);
         ++call_count;
         batch_processed = std::move(batch);
         cv.notify_one();
       });
-  queue->enqueue(10);
-  queue->enqueue(20);
-  queue->enqueue(30);
+  // Enqueue on the loop thread, so the callback can't run in between
+  RunOnLoop([&] {
+    queue->enqueue(10);
+    queue->enqueue(20);
+    queue->enqueue(30);
+  });
   {
     std::unique_lock<std::mutex> lock(mtx);
     cv.wait(lock, [&] { return call_count == 1; });
@@ -330,15 +358,14 @@ TEST_F(AsyncTSQueueTest, BatchCallbackWithExtraArg) {
   std::string context = "CTX";
   std::condition_variable cv;
   std::mutex mtx;
-  auto queue = AsyncTSQueue<std::string>::create(
-    &loop_,
-    [&batch_processed, &cv, &mtx](std::vector<std::string>&& batch,
-                                  const std::string& ctx) {
-      std::lock_guard<std::mutex> lock(mtx);
-      for (auto& item : batch) batch_processed.push_back(ctx + ":" + item);
-      cv.notify_one();
-    },
-    std::cref(context));
+  auto queue = CreateQueue<std::string>(
+      [&batch_processed, &cv, &mtx](std::vector<std::string>&& batch,
+                                    const std::string& ctx) {
+        std::lock_guard<std::mutex> lock(mtx);
+        for (auto& item : batch) batch_processed.push_back(ctx + ":" + item);
+        cv.notify_one();
+      },
+      std::cref(context));
   queue->enqueue("a");
   queue->enqueue("b");
   queue->enqueue("c");
@@ -357,16 +384,18 @@ TEST_F(AsyncTSQueueTest, BatchCallbackConstVector) {
   std::vector<int> batch_processed;
   std::condition_variable cv;
   std::mutex mtx;
-  auto queue = AsyncTSQueue<int>::create(
-      &loop_,
+  auto queue = CreateQueue<int>(
       [&batch_processed, &cv, &mtx](const std::vector<int>& batch) {
         std::lock_guard<std::mutex> lock(mtx);
         batch_processed = batch;
         cv.notify_one();
       });
-  queue->enqueue(5);
-  queue->enqueue(7);
-  queue->enqueue(9);
+  // Enqueue on the loop thread, so the callback can't run in between
+  RunOnLoop([&] {
+    queue->enqueue(5);
+    queue->enqueue(7);
+    queue->enqueue(9);
+  });
   {
     std::unique_lock<std::mutex> lock(mtx);
     cv.wait(lock, [&] { return batch_processed.size() == 3; });
@@ -393,9 +422,8 @@ TEST_F(AsyncTSQueueTest, ComplexDataType) {
   std::mutex mtx;
 
   // Create a queue for the complex data type
-  auto queue = AsyncTSQueue<TestData>::create(
-      &loop_,
-      [&processed_items, &cv, &mtx](TestData&& item) {
+  auto queue =
+      CreateQueue<TestData>([&processed_items, &cv, &mtx](TestData&& item) {
         std::lock_guard<std::mutex> lock(mtx);
         processed_items.push_back(std::move(item));
         cv.notify_one();
@@ -434,11 +462,10 @@ TEST_F(AsyncTSQueueTest, ArgumentForwarding) {
   };
 
   // Create a queue with a callback and forward additional arguments
-  auto queue = AsyncTSQueue<int>::create(
-      &loop_,
-      callback,                    // The callback function
-      std::ref(processed_items),   // Reference to vector
-      std::cref(prefix));          // Const reference to string
+  auto queue =
+      CreateQueue<int>(callback,                   // The callback function
+                       std::ref(processed_items),  // Reference to vector
+                       std::cref(prefix));         // Const reference to string
 
   // Enqueue items
   queue->enqueue(50);
@@ -465,9 +492,7 @@ TEST_F(AsyncTSQueueTest, BatchingByMinSize) {
   int batch_count = 0;
   // min_size=3, max_time=1s
   const node::nsolid::AsyncTSQueueOptions opts{3, 1000};
-  auto queue = AsyncTSQueue<int>::create(&loop_,
-                                         opts,
-                                         [&](std::vector<int>&& batch) {
+  auto queue = CreateQueue<int>(opts, [&](std::vector<int>&& batch) {
     std::lock_guard<std::mutex> lk(mtx);
     processed.insert(processed.end(), batch.begin(), batch.end());
     batch_count++;
@@ -502,9 +527,7 @@ TEST_F(AsyncTSQueueTest, BatchingByMaxTime) {
   // min_size=5, max_time=50ms
   const node::nsolid::AsyncTSQueueOptions opts{5, 50};
 
-  auto queue = AsyncTSQueue<int>::create(&loop_,
-                                         opts,
-                                         [&](std::vector<int>&& batch) {
+  auto queue = CreateQueue<int>(opts, [&](std::vector<int>&& batch) {
     std::lock_guard<std::mutex> lk(mtx);
     processed.insert(processed.end(), batch.begin(), batch.end());
     cv.notify_one();
@@ -528,9 +551,7 @@ TEST_F(AsyncTSQueueTest, BatchingBothTriggers) {
   int batch_count = 0;
   // min_size=3, max_time=100ms
   const node::nsolid::AsyncTSQueueOptions opts{3, 100};
-  auto queue = AsyncTSQueue<int>::create(&loop_,
-                                         opts,
-                                         [&](std::vector<int>&& batch) {
+  auto queue = CreateQueue<int>(opts, [&](std::vector<int>&& batch) {
     std::lock_guard<std::mutex> lk(mtx);
     processed.insert(processed.end(), batch.begin(), batch.end());
     batch_count++;
@@ -556,9 +577,7 @@ TEST_F(AsyncTSQueueTest, BatchingBothTriggers) {
   // Now enqueue burst, should trigger by min_size
   processed.clear();
   batch_count = 0;
-  auto queue2 = AsyncTSQueue<int>::create(&loop_,
-                                          opts,
-                                          [&](std::vector<int>&& batch) {
+  auto queue2 = CreateQueue<int>(opts, [&](std::vector<int>&& batch) {
     std::lock_guard<std::mutex> lk(mtx);
     processed.insert(processed.end(), batch.begin(), batch.end());
     batch_count++;
@@ -586,9 +605,7 @@ TEST_F(AsyncTSQueueTest, NoUnboundedTimerWakeupWhenEmpty) {
   int call_count = 0;
   // min_size=2, max_time=30ms
   const node::nsolid::AsyncTSQueueOptions opts{2, 30};
-  auto queue = AsyncTSQueue<int>::create(&loop_,
-                                         opts,
-                                         [&](std::vector<int>&& batch) {
+  auto queue = CreateQueue<int>(opts, [&](std::vector<int>&& batch) {
     std::lock_guard<std::mutex> lk(mtx);
     processed.insert(processed.end(), batch.begin(), batch.end());
     call_count++;
@@ -622,9 +639,7 @@ TEST_F(AsyncTSQueueTest, ThreadSafetyBatching) {
   std::mutex mtx;
   std::condition_variable cv;
   const node::nsolid::AsyncTSQueueOptions opts{10, 500};
-  auto queue = AsyncTSQueue<int>::create(&loop_,
-                                         opts,
-                                         [&](std::vector<int>&& batch) {
+  auto queue = CreateQueue<int>(opts, [&](std::vector<int>&& batch) {
     std::lock_guard<std::mutex> lk(mtx);
     processed.insert(processed.end(), batch.begin(), batch.end());
     cv.notify_one();
