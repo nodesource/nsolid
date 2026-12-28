@@ -98,6 +98,7 @@ class NSolidHeapSnapshot {
                                      NSolidHeapSnapshot*);
 
   static void take_sampled_snapshot(SharedEnvInst envinst_sp,
+                                    uint64_t snapshot_id,
                                     NSolidHeapSnapshot*);
 
   static void take_snapshot(SharedEnvInst envinst_sp, NSolidHeapSnapshot*);

@@ -200,12 +200,10 @@ int NSolidHeapSnapshot::StopSamplingProfilerSync(SharedEnvInst envinst) {
   v8::AllocationProfile* sampled = profiler->GetAllocationProfile();
 
   if (sampled == nullptr) {
-    QueueCallback(sampling_cb,
-                  thread_id,
-                  // TODO(juan) - this is not a heap snapshot failure
-                  heap_profiler::HEAP_SNAPSHOT_FAILURE,
-                  std::string(),
-                  this);
+    // The entry is erased below, so a queued sampling_cb wouldn't find it.
+    // TODO(juan) - this is not a heap snapshot failure
+    stor.cb(
+        heap_profiler::HEAP_SNAPSHOT_FAILURE, std::string(), stor.data.get());
   } else {
     nlohmann::ordered_json profile_json =
       build_v8_allocation_profile(isolate, sampled);
@@ -635,7 +633,11 @@ void NSolidHeapSnapshot::start_sampling_profiler(
   uint64_t thread_id = envinst->thread_id();
   nsuv::ns_mutex::scoped_lock lock(&snapshotter->in_progress_heap_sampling_);
   auto it = snapshotter->threads_running_heap_sampling_.find(thread_id);
-  ASSERT(it != snapshotter->threads_running_heap_sampling_.end());
+  if (it == snapshotter->threads_running_heap_sampling_.end() ||
+      it->second.snapshot_id != snapshot_id) {
+    // The profiler was stopped before this interrupt ran
+    return;
+  }
 
   HeapSamplerStor& stor = it->second;
   ASSERT(stor.flags & kFlagIsSamplingHeap);
@@ -686,6 +688,7 @@ void NSolidHeapSnapshot::stop_sampling_profiler(
   int er = RunCommand(envinst,
                       CommandType::Interrupt,
                       take_sampled_snapshot,
+                      snapshot_id,
                       snapshotter);
   if (er) {
     // In case the the thread is already gone, the heap sampling will be stopped
@@ -695,6 +698,7 @@ void NSolidHeapSnapshot::stop_sampling_profiler(
 
 void NSolidHeapSnapshot::take_sampled_snapshot(
     SharedEnvInst envinst,
+    uint64_t snapshot_id,
     NSolidHeapSnapshot* snapshotter) {
   v8::Isolate* isolate = envinst->isolate();
   v8::HeapProfiler* profiler = isolate->GetHeapProfiler();
@@ -705,7 +709,11 @@ void NSolidHeapSnapshot::take_sampled_snapshot(
   uint64_t thread_id = envinst->thread_id();
   nsuv::ns_mutex::scoped_lock lock(&snapshotter->in_progress_heap_sampling_);
   auto it = snapshotter->threads_running_heap_sampling_.find(thread_id);
-  ASSERT(it != snapshotter->threads_running_heap_sampling_.end());
+  if (it == snapshotter->threads_running_heap_sampling_.end() ||
+      it->second.snapshot_id != snapshot_id) {
+    // The profiler was stopped before this interrupt ran
+    return;
+  }
 
   HeapSamplerStor& stor = it->second;
   // If this condition is reached. This was called by EnvList::RemoveEnv.
