@@ -74,7 +74,7 @@ jobs:
         id: agentscan
         # The welcome should still be posted if this advisory scan fails.
         continue-on-error: true
-        uses: MatteoGabriele/agentscan-action@8112fb79b33fafb8506159df20129a34209ac410  # v2.5.0
+        uses: MatteoGabriele/agentscan-action@f3e10f75960ded4fed3c9c67bb3ee4a4960eddac  # v2.9.0
         with:
           github-token: ${{ github.token }}
           mode: labels
